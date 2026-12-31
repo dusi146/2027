@@ -100,6 +100,15 @@ class DuvansiNativeBridge {
     }
   }
 
+  static Future<String?> pickAvatar() async {
+    if (kIsWeb) return null;
+    try {
+      return await _vaultChannel.invokeMethod<String>('pickAvatar');
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<bool> saveVaultJson(String payload) async {
     if (kIsWeb) return false;
     try {
@@ -169,6 +178,7 @@ class DuvansiNativeBridge {
   static Future<Map<String, dynamic>?> captureNativePhoto({
     required String photoId,
     required String dayKey,
+    required String filterId,
     required bool mirrorToAlbum,
   }) async {
     if (kIsWeb) return null;
@@ -176,6 +186,7 @@ class DuvansiNativeBridge {
       return await _cameraChannel.invokeMapMethod<String, dynamic>('capturePhoto', {
         'photoId': photoId,
         'dayKey': dayKey,
+        'filterId': filterId,
         'mirrorToAlbum': mirrorToAlbum,
       });
     } catch (_) {
@@ -204,5 +215,14 @@ class DuvansiNativeBridge {
     try {
       await _notifChannel.invokeMethod<void>('cancelTodayReminders');
     } catch (_) {}
+  }
+
+  static Future<bool> sendTestNotification() async {
+    if (kIsWeb) return false;
+    try {
+      return (await _notifChannel.invokeMethod<bool>('sendTestNotification')) ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 }

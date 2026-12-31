@@ -1,12 +1,13 @@
 package com.duvansi.duvansi
 
 import android.Manifest
-import android.app.AlarmManager
-import android.app.PendingIntent
+import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
@@ -22,7 +23,7 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import java.util.Calendar
+import java.io.FileOutputStream
 import java.util.Locale
 
 class MainActivity : FlutterFragmentActivity() {
@@ -34,20 +35,23 @@ class MainActivity : FlutterFragmentActivity() {
     private val locationChannel = "com.duvansi.app/location"
 
     private val permReqCode = 20270
+    private val pickAvatarReqCode = 20275
     private var pendingPermResult: MethodChannel.Result? = null
+    private var pendingAvatarResult: MethodChannel.Result? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Always ensure high-importance notification channel exists right at startup
+        ReminderReceiver.ensureChannel(this)
+
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
-        // Register real CameraX PlatformView
         flutterEngine.platformViewsController.registry.registerViewFactory(
             "com.duvansi.app/camera_view",
             DuvansiCameraViewFactory(this),
         )
 
-        // 1. Device Capability Detection (silent under-the-hood optimization)
         MethodChannel(messenger, deviceChannel).setMethodCallHandler { call, result ->
             when (call.method) {
                 "getDeviceInfo" -> result.success(
@@ -63,7 +67,6 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
 
-        // 2. Permissions Hub (request all once + live status for Tôi tab)
         MethodChannel(messenger, permChannel).setMethodCallHandler { call, result ->
             when (call.method) {
                 "getStatus" -> result.success(permissionStatusMap())
@@ -118,7 +121,6 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
 
-        // 3. Location lookup (saves coordinates + readable label with each photo)
         MethodChannel(messenger, locationChannel).setMethodCallHandler { call, result ->
             when (call.method) {
                 "getCurrentLocation" -> {
@@ -131,7 +133,6 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
 
-        // 4. Private App Vault (`context.filesDir/vault/`)
         MethodChannel(messenger, vaultChannel).setMethodCallHandler { call, result ->
             when (call.method) {
                 "readState" -> {
@@ -155,22 +156,30 @@ class MainActivity : FlutterFragmentActivity() {
                         result.error("WRITE_ERR", e.message, null)
                     }
                 }
+                "pickAvatar" -> {
+                    pendingAvatarResult = result
+                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                        type = "image/*"
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                    }
+                    startActivityForResult(
+                        Intent.createChooser(intent, "Chọn ảnh đại diện"),
+                        pickAvatarReqCode,
+                    )
+                }
                 else -> result.notImplemented()
             }
         }
 
-        // 5. Real CameraX controls & capture straight into Vault (+ optional Album 2027)
         MethodChannel(messenger, cameraChannel).setMethodCallHandler { call, result ->
             val camView = CameraControllerHolder.activeView
             when (call.method) {
                 "setZoom" -> {
-                    val z = (call.argument<Double>("zoomRatio") ?: 1.0).toFloat()
-                    camView?.setZoomRatio(z)
+                    camView?.setZoomRatio((call.argument<Double>("zoomRatio") ?: 1.0).toFloat())
                     result.success(true)
                 }
                 "setEv" -> {
-                    val ev = (call.argument<Double>("evBias") ?: 0.0).toFloat()
-                    camView?.setEvBias(ev)
+                    camView?.setEvBias((call.argument<Double>("evBias") ?: 0.0).toFloat())
                     result.success(true)
                 }
                 "setFlash" -> {
@@ -178,9 +187,10 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(true)
                 }
                 "setConfig" -> {
-                    val aspect = call.argument<String>("aspectRatio") ?: "4:3"
-                    val high = call.argument<Boolean>("qualityHigh") ?: true
-                    camView?.setAspectAndQuality(aspect, high)
+                    camView?.setAspectAndQuality(
+                        call.argument<String>("aspectRatio") ?: "4:3",
+                        call.argument<Boolean>("qualityHigh") ?: true,
+                    )
                     result.success(true)
                 }
                 "switchFacing" -> {
@@ -188,10 +198,11 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(true)
                 }
                 "focusAt" -> {
-                    val nx = (call.argument<Double>("nx") ?: 0.5).toFloat()
-                    val ny = (call.argument<Double>("ny") ?: 0.5).toFloat()
-                    val lock = call.argument<Boolean>("lock") ?: false
-                    camView?.focusAt(nx, ny, lock)
+                    camView?.focusAt(
+                        (call.argument<Double>("nx") ?: 0.5).toFloat(),
+                        (call.argument<Double>("ny") ?: 0.5).toFloat(),
+                        call.argument<Boolean>("lock") ?: false,
+                    )
                     result.success(true)
                 }
                 "restartCamera" -> {
@@ -205,6 +216,7 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     val photoId = call.argument<String>("photoId") ?: "ph_${System.currentTimeMillis()}"
                     val dayKey = call.argument<String>("dayKey") ?: "2027-01-01"
+                    val filterId = call.argument<String>("filterId") ?: "original"
                     val mirrorToAlbum = call.argument<Boolean>("mirrorToAlbum") ?: false
                     val parts = dayKey.split("-")
                     val year = parts.getOrNull(0) ?: "2027"
@@ -215,6 +227,7 @@ class MainActivity : FlutterFragmentActivity() {
                     camView.captureToFile(
                         outFile = outFile,
                         thumbFile = thumbFile,
+                        filterId = filterId,
                         onSuccess = { meta ->
                             if (mirrorToAlbum) {
                                 try {
@@ -233,15 +246,13 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
 
-        // 6. Dynamic customizable daily reminders
         MethodChannel(messenger, notifChannel).setMethodCallHandler { call, result ->
             when (call.method) {
                 "scheduleCustomReminders" -> {
                     val items = call.argument<List<Map<String, Any>>>("items") ?: emptyList()
                     val skipToday = call.argument<Boolean>("skipToday") ?: false
-                    // Clear previous range of alarms
                     for (code in 20270..20299) {
-                        cancelAlarm(code)
+                        ReminderReceiver.cancelAlarm(this, code)
                     }
                     items.take(20).forEachIndexed { idx, item ->
                         val enabled = item["enabled"] as? Boolean ?: true
@@ -249,26 +260,83 @@ class MainActivity : FlutterFragmentActivity() {
                             val hour = (item["hour"] as? Number)?.toInt() ?: 20
                             val minute = (item["minute"] as? Number)?.toInt() ?: 0
                             val message = item["message"] as? String ?: "Lưu 1 khoảnh khắc hôm nay nhé."
-                            scheduleAlarm(
+                            ReminderReceiver.scheduleSingleExact(
+                                context = this,
                                 requestCode = 20271 + idx,
                                 hour = hour,
                                 minute = minute,
-                                skipToday = skipToday,
                                 body = message,
+                                skipToday = skipToday,
                             )
                         }
                     }
                     result.success(true)
                 }
                 "cancelTodayReminders" -> {
-                    for (code in 20270..20299) {
-                        cancelAlarm(code)
-                    }
+                    // Reschedule all enabled alarms starting tomorrow (do NOT wipe future days!)
+                    ReminderReceiver.rescheduleFromDisk(this, skipToday = true)
+                    result.success(true)
+                }
+                "sendTestNotification" -> {
+                    ReminderReceiver.showNotification(
+                        context = this,
+                        notifId = 20299,
+                        title = "Rì Cáp",
+                        body = "Thông báo đang hoạt động tốt rồi nhé!",
+                    )
                     result.success(true)
                 }
                 else -> result.notImplemented()
             }
         }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == pickAvatarReqCode) {
+            val cb = pendingAvatarResult
+            pendingAvatarResult = null
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                cb?.success(null)
+                return
+            }
+            Thread {
+                try {
+                    val savedPath = saveAvatarSquare(uri)
+                    mainHandler.post { cb?.success(savedPath) }
+                } catch (_: Exception) {
+                    mainHandler.post { cb?.success(null) }
+                }
+            }.start()
+        }
+    }
+
+    private fun saveAvatarSquare(uri: Uri): String? {
+        val stream = contentResolver.openInputStream(uri) ?: return null
+        val src = BitmapFactory.decodeStream(stream)
+        stream.close()
+        if (src == null) return null
+        val size = minOf(src.width, src.height)
+        val x = (src.width - size) / 2
+        val y = (src.height - size) / 2
+        val cropped = Bitmap.createBitmap(src, x, y, size, size)
+        if (cropped !== src) src.recycle()
+        val scaled = Bitmap.createScaledBitmap(cropped, 512, 512, true)
+        if (scaled !== cropped) cropped.recycle()
+
+        val metaDir = File(vaultDir(), "meta").apply { mkdirs() }
+        val dst = File(metaDir, "avatar_${System.currentTimeMillis()}.jpg")
+        // Clean old avatar files
+        metaDir.listFiles()?.forEach { f ->
+            if (f.name.startsWith("avatar_") && f.name.endsWith(".jpg")) f.delete()
+        }
+        FileOutputStream(dst).use { fos ->
+            scaled.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+        }
+        scaled.recycle()
+        return dst.absolutePath
     }
 
     override fun onRequestPermissionsResult(
@@ -280,7 +348,6 @@ class MainActivity : FlutterFragmentActivity() {
         if (requestCode == permReqCode) {
             pendingPermResult?.success(permissionStatusMap())
             pendingPermResult = null
-            // Rebind CameraX immediately once CAMERA is granted
             if (hasPerm(Manifest.permission.CAMERA)) {
                 CameraControllerHolder.activeView?.startCamera()
             }
@@ -383,52 +450,5 @@ class MainActivity : FlutterFragmentActivity() {
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
             contentResolver.update(uri, values, null, null)
         }
-    }
-
-    private fun scheduleAlarm(
-        requestCode: Int,
-        hour: Int,
-        minute: Int,
-        skipToday: Boolean,
-        body: String,
-    ) {
-        val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val intent = Intent(this, ReminderReceiver::class.java).apply {
-            putExtra("notifId", requestCode)
-            putExtra("title", "DUVANSI")
-            putExtra("body", body)
-        }
-        val pi = PendingIntent.getBroadcast(
-            this,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val cal = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, minute)
-            set(Calendar.SECOND, 0)
-            if (skipToday || timeInMillis <= System.currentTimeMillis()) {
-                add(Calendar.DAY_OF_YEAR, 1)
-            }
-        }
-        am.setInexactRepeating(
-            AlarmManager.RTC_WAKEUP,
-            cal.timeInMillis,
-            AlarmManager.INTERVAL_DAY,
-            pi,
-        )
-    }
-
-    private fun cancelAlarm(requestCode: Int) {
-        val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val intent = Intent(this, ReminderReceiver::class.java)
-        val pi = PendingIntent.getBroadcast(
-            this,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
-        )
-        if (pi != null) am.cancel(pi)
     }
 }

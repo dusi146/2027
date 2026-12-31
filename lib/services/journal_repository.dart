@@ -175,6 +175,21 @@ class JournalRepository extends ChangeNotifier {
     await _persist();
   }
 
+  Future<bool> pickAndSaveAvatar() async {
+    final path = await DuvansiNativeBridge.pickAvatar();
+    if (path == null || path.isEmpty) return false;
+    _profile = _profile.copyWith(avatarPath: path);
+    notifyListeners();
+    await _persist();
+    return true;
+  }
+
+  Future<void> resetAvatar() async {
+    _profile = _profile.copyWith(clearAvatar: true);
+    notifyListeners();
+    await _persist();
+  }
+
   Future<void> updateSettings(AppSettings next) async {
     _settings = next;
     notifyListeners();
@@ -203,6 +218,7 @@ class JournalRepository extends ChangeNotifier {
     required String aspectRatio,
     required bool qualityHigh,
     required double evBias,
+    required String filterId,
     required String note,
     required MoodType mood,
     required List<String> tags,
@@ -219,6 +235,7 @@ class JournalRepository extends ChangeNotifier {
     final native = await DuvansiNativeBridge.captureNativePhoto(
       photoId: photoId,
       dayKey: dk,
+      filterId: filterId,
       mirrorToAlbum: _settings.storageMode == StorageMode.vaultAndAlbum,
     );
     if (!kIsWeb && native == null) {

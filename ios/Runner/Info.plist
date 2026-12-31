@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>DUVANSI</string>
+	<string>Rì Cáp</string>
 	<key>NSCameraUsageDescription</key>
 	<string>DUVANSI cần camera để chụp ảnh nhật ký sắc nét mỗi ngày.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

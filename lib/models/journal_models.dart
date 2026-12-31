@@ -106,6 +106,89 @@ class DeviceProfile {
   );
 }
 
+class CameraFilterPreset {
+  const CameraFilterPreset({
+    required this.id,
+    required this.label,
+    required this.swatch,
+    required this.matrix,
+  });
+
+  final String id;
+  final String label;
+  final List<Color> swatch;
+  final List<double> matrix;
+
+  static const List<CameraFilterPreset> all = [
+    CameraFilterPreset(
+      id: 'original',
+      label: 'Gốc',
+      swatch: [Color(0xFF8FF0FF), Color(0xFF1D2FD1)],
+      matrix: [
+        1, 0, 0, 0, 0,
+        0, 1, 0, 0, 0,
+        0, 0, 1, 0, 0,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'warm',
+      label: 'Film Ấm',
+      swatch: [Color(0xFFFFD07B), Color(0xFFE07B39)],
+      matrix: [
+        1.12, 0.04, 0, 0, 12,
+        0.02, 1.04, 0, 0, 6,
+        0, 0, 0.88, 0, -6,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'mono',
+      label: 'Trắng Đen',
+      swatch: [Color(0xFFDADDE5), Color(0xFF2B2F3B)],
+      matrix: [
+        0.33, 0.59, 0.11, 0, 6,
+        0.33, 0.59, 0.11, 0, 6,
+        0.33, 0.59, 0.11, 0, 6,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'cool',
+      label: 'Mát Dịu',
+      swatch: [Color(0xFF9BE7FF), Color(0xFF396AFC)],
+      matrix: [
+        0.90, 0, 0.04, 0, -4,
+        0, 1.02, 0.06, 0, 4,
+        0, 0.06, 1.14, 0, 12,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'vintage',
+      label: 'Cổ Điển',
+      swatch: [Color(0xFFE6C99E), Color(0xFF8C6B4E)],
+      matrix: [
+        0.95, 0.12, 0.05, 0, 18,
+        0.06, 0.90, 0.04, 0, 14,
+        0.02, 0.08, 0.78, 0, 10,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'rosy',
+      label: 'Hồng Phấn',
+      swatch: [Color(0xFFFFB8DA), Color(0xFFB36BFF)],
+      matrix: [
+        1.12, 0.04, 0.06, 0, 10,
+        0, 0.96, 0.04, 0, 4,
+        0.04, 0, 1.08, 0, 10,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+  ];
+}
+
 class ReminderRule {
   const ReminderRule({
     required this.id,
@@ -392,23 +475,28 @@ class UserProfile {
     this.displayName = 'Bạn',
     this.handle = 'duvansi',
     this.vibeId = 'ocean',
+    this.avatarPath,
     required this.createdAtUtc,
   });
 
   final String displayName;
   final String handle;
   final String vibeId;
+  final String? avatarPath;
   final DateTime createdAtUtc;
 
   UserProfile copyWith({
     String? displayName,
     String? handle,
     String? vibeId,
+    String? avatarPath,
+    bool clearAvatar = false,
   }) =>
       UserProfile(
         displayName: displayName ?? this.displayName,
         handle: handle ?? this.handle,
         vibeId: vibeId ?? this.vibeId,
+        avatarPath: clearAvatar ? null : (avatarPath ?? this.avatarPath),
         createdAtUtc: createdAtUtc,
       );
 
@@ -416,6 +504,7 @@ class UserProfile {
         'displayName': displayName,
         'handle': handle,
         'vibeId': vibeId,
+        'avatarPath': avatarPath,
         'createdAtUtc': createdAtUtc.toIso8601String(),
       };
 
@@ -423,6 +512,7 @@ class UserProfile {
         displayName: json['displayName'] as String? ?? 'Bạn',
         handle: json['handle'] as String? ?? 'duvansi',
         vibeId: json['vibeId'] as String? ?? 'ocean',
+        avatarPath: json['avatarPath'] as String?,
         createdAtUtc:
             DateTime.tryParse(json['createdAtUtc'] as String? ?? '') ?? DateTime.now().toUtc(),
       );

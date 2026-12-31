@@ -6,6 +6,7 @@ import '../services/native_bridge.dart';
 import '../theme/duvansi_theme.dart';
 import '../widgets/motion.dart';
 import '../widgets/photo_art.dart';
+import '../widgets/profile_avatar.dart';
 import 'camera_screen.dart';
 import 'day_detail_screen.dart';
 import 'recap_screen.dart';
@@ -412,7 +413,7 @@ class _HomeTab extends StatelessWidget {
             child: SafeArea(
               bottom: false,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 12, 20, 22),
+                padding: const EdgeInsets.fromLTRB(0, 10, 20, 22),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -421,8 +422,8 @@ class _HomeTab extends StatelessWidget {
                         GestureDetector(
                           onTap: onReplayIntro,
                           child: SizedBox(
-                            width: 150,
-                            height: 62,
+                            width: 146,
+                            height: 60,
                             child: headerSignatureSlot,
                           ),
                         ),
@@ -457,34 +458,41 @@ class _HomeTab extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(14),
-                          child: Image.asset(
-                            'assets/images/duvansi_logo.png',
-                            width: 36,
-                            height: 36,
-                            fit: BoxFit.cover,
+                        BouncyPress(
+                          onTap: () => repository.pickAndSaveAvatar(),
+                          child: ProfileAvatar(
+                            avatarPath: repository.profile.avatarPath,
+                            size: 38,
+                            borderRadius: 14,
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 10),
-                    Text(
-                      'Chào $name',
-                      style: const TextStyle(
-                        fontFamily: 'Unbounded',
-                        fontSize: 23,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '@$handle',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: Colors.white.withValues(alpha: 0.8),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Chào $name',
+                            style: const TextStyle(
+                              fontFamily: 'Unbounded',
+                              fontSize: 23,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            '@$handle',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.white.withValues(alpha: 0.8),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -1110,6 +1118,58 @@ class _ProfileTab extends StatelessWidget {
                 children: [
                   Text('Hồ sơ', style: Theme.of(ctx).textTheme.titleLarge),
                   const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      ProfileAvatar(
+                        avatarPath: repository.profile.avatarPath,
+                        size: 56,
+                        borderRadius: 18,
+                      ),
+                      const SizedBox(width: 12),
+                      BouncyPress(
+                        onTap: () async {
+                          final ok = await repository.pickAndSaveAvatar();
+                          if (ok) setSheet(() {});
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                          decoration: BoxDecoration(
+                            color: DuvansiVibe.byId(selectedVibe).primary.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            'Đổi ảnh',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: DuvansiVibe.byId(selectedVibe).primary,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (repository.profile.avatarPath != null) ...[
+                        const SizedBox(width: 8),
+                        BouncyPress(
+                          onTap: () async {
+                            await repository.resetAvatar();
+                            setSheet(() {});
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: Colors.grey.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: const Text(
+                              'Mặc định',
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 14),
                   TextField(
                     controller: nameCtrl,
                     decoration: const InputDecoration(hintText: 'Tên hiển thị'),
@@ -1322,7 +1382,7 @@ class _ProfileTab extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(20, 18, 20, 120),
         children: [
-          // Profile card
+          // Profile card (tap avatar to change, tap card to edit name/handle/vibe)
           BouncyPress(
             onTap: () => _editProfile(context),
             child: Container(
@@ -1333,16 +1393,46 @@ class _ProfileTab extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
-                    child: Image.asset(
-                      'assets/images/duvansi_logo.png',
-                      width: 60,
-                      height: 60,
-                      fit: BoxFit.cover,
+                  BouncyPress(
+                    onTap: () async {
+                      final ok = await repository.pickAndSaveAvatar();
+                      if (ok && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Đã cập nhật ảnh đại diện')),
+                        );
+                      }
+                    },
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        ProfileAvatar(
+                          avatarPath: repository.profile.avatarPath,
+                          size: 62,
+                          borderRadius: 20,
+                        ),
+                        Positioned(
+                          right: -4,
+                          bottom: -4,
+                          child: Container(
+                            width: 24,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              shape: BoxShape.circle,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.2),
+                                  blurRadius: 6,
+                                ),
+                              ],
+                            ),
+                            child: Icon(Icons.edit_rounded, size: 13, color: vibe.primary),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 14),
+                  const SizedBox(width: 16),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1452,23 +1542,60 @@ class _ProfileTab extends StatelessWidget {
           _SettingCard(
             isDark: isDark,
             title: 'Nhắc nhở hằng ngày',
-            trailing: BouncyPress(
-              onTap: () => _openAddReminder(context),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-                decoration: BoxDecoration(
-                  color: vibe.primary.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '+ Thêm',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: vibe.primary,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                BouncyPress(
+                  onTap: () async {
+                    final ok = await DuvansiNativeBridge.sendTestNotification();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            ok
+                                ? 'Đã gửi thông báo thử'
+                                : 'Hãy cấp quyền Thông báo ở trên trước nhé',
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: DuvansiColors.mint.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: const Text(
+                      'Thử ngay',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: DuvansiColors.mint,
+                      ),
+                    ),
                   ),
                 ),
-              ),
+                const SizedBox(width: 6),
+                BouncyPress(
+                  onTap: () => _openAddReminder(context),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: vibe.primary.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '+ Thêm',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: vibe.primary,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
             child: Column(
               children: s.reminders.isEmpty
@@ -1563,36 +1690,32 @@ class _ProfileTab extends StatelessWidget {
           ),
           const SizedBox(height: 14),
 
-          // Google Drive sync
+          // Google Drive sync (honest clear explanation)
           _SettingCard(
             isDark: isDark,
-            title: 'Google Drive',
+            title: 'Sao lưu Google Drive',
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
                     Expanded(
                       child: Text(
-                        s.driveConnected ? 'Đã liên kết 2027_Backup/' : 'Chưa liên kết',
+                        '${repository.pendingSyncCount} ảnh chờ sao lưu',
                         style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    ),
-                    Text(
-                      '${repository.pendingSyncCount} chờ',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: repository.pendingSyncCount == 0
-                            ? DuvansiColors.mint
-                            : DuvansiColors.amber,
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 6),
+                Text(
+                  'Ảnh luôn được lưu offline trên máy trước. Khi bật Google Drive thật (cần OAuth Client ID từ Google Cloud), app sẽ tự tải bản sao vào thư mục 2027_Backup/ trên Drive cá nhân của bạn.',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 8),
                 Row(
                   children: [
-                    const Text('Chỉ đồng bộ qua Wi-Fi'),
+                    const Text('Chỉ sao lưu qua Wi-Fi'),
                     const Spacer(),
                     Switch.adaptive(
                       value: s.wifiOnlySync,
@@ -1600,51 +1723,6 @@ class _ProfileTab extends StatelessWidget {
                       onChanged: (v) => repository.updateSettings(s.copyWith(wifiOnlySync: v)),
                     ),
                   ],
-                ),
-                const SizedBox(height: 10),
-                BouncyPress(
-                  onTap: repository.syncing
-                      ? null
-                      : () async {
-                          if (!s.driveConnected) {
-                            await repository.updateSettings(s.copyWith(driveConnected: true));
-                          }
-                          final n = await repository.triggerDriveSync();
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  n > 0 ? 'Đã đồng bộ $n ảnh' : 'Đã đồng bộ đầy đủ',
-                                ),
-                              ),
-                            );
-                          }
-                        },
-                  child: Container(
-                    height: 46,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(colors: [vibe.primary, vibe.secondary]),
-                      borderRadius: BorderRadius.circular(DuvansiRadii.pill),
-                    ),
-                    child: Center(
-                      child: repository.syncing
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : Text(
-                              s.driveConnected ? 'Đồng bộ ngay' : 'Liên kết Drive',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                    ),
-                  ),
                 ),
               ],
             ),

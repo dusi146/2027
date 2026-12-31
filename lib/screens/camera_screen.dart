@@ -30,6 +30,7 @@ class CameraOverlay extends StatefulWidget {
 class _CameraOverlayState extends State<CameraOverlay>
     with SingleTickerProviderStateMixin {
   int _lensIdx = 1;
+  int _filterIdx = 0;
   String _aspectRatio = '4:3';
   String _flashMode = 'auto';
   int _timerSec = 0;
@@ -50,6 +51,8 @@ class _CameraOverlayState extends State<CameraOverlay>
 
   DeviceProfile get _device => widget.repository.deviceProfile;
   LensPreset get _activeLens => _device.lenses[_lensIdx.clamp(0, _device.lenses.length - 1)];
+  CameraFilterPreset get _activeFilter =>
+      CameraFilterPreset.all[_filterIdx.clamp(0, CameraFilterPreset.all.length - 1)];
   bool get _hasCamPerm => widget.repository.permissions['camera'] ?? false;
 
   @override
@@ -176,6 +179,7 @@ class _CameraOverlayState extends State<CameraOverlay>
       aspectRatio: _aspectRatio,
       qualityHigh: _qualityHigh,
       evBias: _evBias,
+      filterId: _activeFilter.id,
       note: '',
       mood: MoodType.happy,
       tags: const [],
@@ -506,55 +510,61 @@ class _CameraOverlayState extends State<CameraOverlay>
                             child: Stack(
                               fit: StackFit.expand,
                               children: [
-                                if (isAndroid && _hasCamPerm)
-                                  const AndroidView(
-                                    viewType: 'com.duvansi.app/camera_view',
-                                  )
-                                else
-                                  Container(
-                                    decoration: const BoxDecoration(
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                        colors: [Color(0xFF10194F), Color(0xFF191D42), Color(0xFF4C28A8)],
-                                      ),
-                                    ),
-                                    child: Center(
-                                      child: !_hasCamPerm && !kIsWeb
-                                          ? BouncyPress(
-                                              onTap: () async {
-                                                await widget.repository
-                                                    .requestSinglePermission('camera');
-                                                await DuvansiNativeBridge.restartCamera();
-                                              },
-                                              child: Container(
-                                                padding: const EdgeInsets.symmetric(
-                                                  horizontal: 20,
-                                                  vertical: 12,
-                                                ),
-                                                decoration: BoxDecoration(
-                                                  color: DuvansiColors.electricBlue,
-                                                  borderRadius: BorderRadius.circular(999),
-                                                ),
-                                                child: const Text(
-                                                  'Cấp quyền Camera',
-                                                  style: TextStyle(
-                                                    color: Colors.white,
-                                                    fontWeight: FontWeight.w700,
-                                                  ),
-                                                ),
-                                              ),
-                                            )
-                                          : Text(
-                                              _activeLens.label,
-                                              style: TextStyle(
-                                                fontFamily: 'Unbounded',
-                                                fontSize: 28,
-                                                color: Colors.white.withValues(alpha: 0.72),
-                                              ),
+                                ColorFiltered(
+                                  colorFilter: ColorFilter.matrix(_activeFilter.matrix),
+                                  child: isAndroid && _hasCamPerm
+                                      ? const AndroidView(
+                                          viewType: 'com.duvansi.app/camera_view',
+                                        )
+                                      : Container(
+                                          decoration: const BoxDecoration(
+                                            gradient: LinearGradient(
+                                              begin: Alignment.topLeft,
+                                              end: Alignment.bottomRight,
+                                              colors: [
+                                                Color(0xFF10194F),
+                                                Color(0xFF191D42),
+                                                Color(0xFF4C28A8),
+                                              ],
                                             ),
-                                    ),
-                                  ),
+                                          ),
+                                          child: Center(
+                                            child: !_hasCamPerm && !kIsWeb
+                                                ? BouncyPress(
+                                                    onTap: () async {
+                                                      await widget.repository
+                                                          .requestSinglePermission('camera');
+                                                      await DuvansiNativeBridge.restartCamera();
+                                                    },
+                                                    child: Container(
+                                                      padding: const EdgeInsets.symmetric(
+                                                        horizontal: 20,
+                                                        vertical: 12,
+                                                      ),
+                                                      decoration: BoxDecoration(
+                                                        color: DuvansiColors.electricBlue,
+                                                        borderRadius: BorderRadius.circular(999),
+                                                      ),
+                                                      child: const Text(
+                                                        'Cấp quyền Camera',
+                                                        style: TextStyle(
+                                                          color: Colors.white,
+                                                          fontWeight: FontWeight.w700,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  )
+                                                : Text(
+                                                    _activeLens.label,
+                                                    style: TextStyle(
+                                                      fontFamily: 'Unbounded',
+                                                      fontSize: 28,
+                                                      color: Colors.white.withValues(alpha: 0.72),
+                                                    ),
+                                                  ),
+                                          ),
+                                        ),
+                                ),
 
                                 if (_grid)
                                   IgnorePointer(child: CustomPaint(painter: _GridPainter())),
@@ -641,11 +651,64 @@ class _CameraOverlayState extends State<CameraOverlay>
                 ),
               ),
 
-              // Lens pills + EV + Shutter + Flip
+              // Color filter strip + Lens pills + EV + Shutter + Flip
               Padding(
-                padding: const EdgeInsets.fromLTRB(22, 10, 22, 18),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                 child: Column(
                   children: [
+                    SizedBox(
+                      height: 36,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: CameraFilterPreset.all.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (_, i) {
+                          final f = CameraFilterPreset.all[i];
+                          final active = i == _filterIdx;
+                          return BouncyPress(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => _filterIdx = i);
+                            },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 220),
+                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: active
+                                    ? Colors.white.withValues(alpha: 0.96)
+                                    : Colors.white.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 14,
+                                    height: 14,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      gradient: LinearGradient(colors: f.swatch),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    f.label,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: active
+                                          ? DuvansiColors.royalBlue
+                                          : Colors.white.withValues(alpha: 0.86),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     Container(
                       padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(

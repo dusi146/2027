@@ -1,7 +1,7 @@
 name: duvansi
-description: "DUVANSI — Nhật ký ảnh mỗi ngày riêng tư, tối ưu cho vivo X200 Pro & iPhone 14 Pro Max."
+description: "Rì Cáp — Nhật ký ảnh mỗi ngày riêng tư."
 publish_to: 'none'
-version: 1.1.0+2
+version: 1.2.0+3
 
 environment:
   sdk: ^3.14.0

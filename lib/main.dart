@@ -91,7 +91,7 @@ class _DuvansiAppState extends State<DuvansiApp> with TickerProviderStateMixin {
       builder: (context, _) {
         final vibe = DuvansiVibe.byId(_repository.profile.vibeId);
         return MaterialApp(
-          title: 'DUVANSI',
+          title: 'Rì Cáp',
           debugShowCheckedModeBanner: false,
           theme: DuvansiTheme.light(vibe: vibe),
           darkTheme: DuvansiTheme.dark(vibe: vibe),
@@ -137,7 +137,7 @@ class _SignatureStage extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = isDark ? DuvansiColors.royalBlueDark : DuvansiColors.royalBlue;
 
-    // Exact start (centered large) and target (Home header top-left slot)
+    // Exact start (centered large) and target (Home header far-left slot)
     final startW = math.min(size.width * 0.96, 600.0);
     final startH = startW * (440 / 720);
     final startRect = Rect.fromCenter(
@@ -146,7 +146,7 @@ class _SignatureStage extends StatelessWidget {
       height: startH,
     );
 
-    final targetRect = Rect.fromLTWH(18, topPad + 12, 150, 62);
+    final targetRect = Rect.fromLTWH(0, topPad + 10, 146, 60);
 
     return Stack(
       fit: StackFit.expand,

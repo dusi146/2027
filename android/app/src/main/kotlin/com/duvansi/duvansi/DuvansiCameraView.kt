@@ -201,6 +201,7 @@ class DuvansiCameraView(
     fun captureToFile(
         outFile: File,
         thumbFile: File,
+        filterId: String = "original",
         onSuccess: (Map<String, Any>) -> Unit,
         onError: (String) -> Unit,
     ) {
@@ -228,6 +229,10 @@ class DuvansiCameraView(
                         val expTime = exif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME)
                         val shutterStr = formatShutter(expTime)
 
+                        if (filterId != "original") {
+                            bakeFilterToFile(outFile, orientation, filterId)
+                        }
+
                         // Decode bounded thumbnail & fix rotation
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeFile(outFile.absolutePath, bounds)
@@ -237,7 +242,7 @@ class DuvansiCameraView(
                         val bmpOpts = BitmapFactory.Options().apply { inSampleSize = sample }
                         var bmp = BitmapFactory.decodeFile(outFile.absolutePath, bmpOpts)
                         if (bmp != null) {
-                            val rot = when (orientation) {
+                            val rot = if (filterId != "original") 0f else when (orientation) {
                                 ExifInterface.ORIENTATION_ROTATE_90 -> 90f
                                 ExifInterface.ORIENTATION_ROTATE_180 -> 180f
                                 ExifInterface.ORIENTATION_ROTATE_270 -> 270f
@@ -289,6 +294,74 @@ class DuvansiCameraView(
                     onError(exception.message ?: "CAPTURE_FAILED")
                 }
             },
+        )
+    }
+
+    private fun bakeFilterToFile(file: File, orientation: Int, filterId: String) {
+        val raw = BitmapFactory.decodeFile(file.absolutePath) ?: return
+        val rot = when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+        val oriented = if (rot != 0f) {
+            val m = Matrix().apply { postRotate(rot) }
+            val r = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+            if (r !== raw) raw.recycle()
+            r
+        } else raw
+
+        val out = Bitmap.createBitmap(oriented.width, oriented.height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+        val paint = android.graphics.Paint().apply {
+            colorFilter = android.graphics.ColorMatrixColorFilter(matrixForFilter(filterId))
+        }
+        canvas.drawBitmap(oriented, 0f, 0f, paint)
+        oriented.recycle()
+
+        FileOutputStream(file).use { fos ->
+            out.compress(Bitmap.CompressFormat.JPEG, if (qualityHigh) 95 else 84, fos)
+        }
+        out.recycle()
+    }
+
+    private fun matrixForFilter(filterId: String): FloatArray = when (filterId) {
+        "warm" -> floatArrayOf(
+            1.12f, 0.04f, 0f, 0f, 12f,
+            0.02f, 1.04f, 0f, 0f, 6f,
+            0f, 0f, 0.88f, 0f, -6f,
+            0f, 0f, 0f, 1f, 0f,
+        )
+        "mono" -> floatArrayOf(
+            0.33f, 0.59f, 0.11f, 0f, 6f,
+            0.33f, 0.59f, 0.11f, 0f, 6f,
+            0.33f, 0.59f, 0.11f, 0f, 6f,
+            0f, 0f, 0f, 1f, 0f,
+        )
+        "cool" -> floatArrayOf(
+            0.90f, 0f, 0.04f, 0f, -4f,
+            0f, 1.02f, 0.06f, 0f, 4f,
+            0f, 0.06f, 1.14f, 0f, 12f,
+            0f, 0f, 0f, 1f, 0f,
+        )
+        "vintage" -> floatArrayOf(
+            0.95f, 0.12f, 0.05f, 0f, 18f,
+            0.06f, 0.90f, 0.04f, 0f, 14f,
+            0.02f, 0.08f, 0.78f, 0f, 10f,
+            0f, 0f, 0f, 1f, 0f,
+        )
+        "rosy" -> floatArrayOf(
+            1.12f, 0.04f, 0.06f, 0f, 10f,
+            0f, 0.96f, 0.04f, 0f, 4f,
+            0.04f, 0f, 1.08f, 0f, 10f,
+            0f, 0f, 0f, 1f, 0f,
+        )
+        else -> floatArrayOf(
+            1f, 0f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f, 0f,
+            0f, 0f, 1f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f,
         )
     }
 
