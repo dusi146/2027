@@ -415,6 +415,7 @@ class _CameraOverlayState extends State<CameraOverlay>
       _ => 3 / 4,
     };
     final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    final isIOS = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
     return AnimatedBuilder(
       animation: widget.progress,
@@ -512,10 +513,14 @@ class _CameraOverlayState extends State<CameraOverlay>
                               children: [
                                 ColorFiltered(
                                   colorFilter: ColorFilter.matrix(_activeFilter.matrix),
-                                  child: isAndroid && _hasCamPerm
-                                      ? const AndroidView(
-                                          viewType: 'com.duvansi.app/camera_view',
-                                        )
+                                  child: (isAndroid || isIOS) && _hasCamPerm
+                                      ? (isIOS
+                                          ? const UiKitView(
+                                              viewType: 'com.duvansi.app/camera_view',
+                                            )
+                                          : const AndroidView(
+                                              viewType: 'com.duvansi.app/camera_view',
+                                            ))
                                       : Container(
                                           decoration: const BoxDecoration(
                                             gradient: LinearGradient(

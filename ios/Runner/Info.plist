@@ -9,11 +9,11 @@
 	<key>CFBundleDisplayName</key>
 	<string>Rì Cáp</string>
 	<key>NSCameraUsageDescription</key>
-	<string>DUVANSI cần camera để chụp ảnh nhật ký sắc nét mỗi ngày.</string>
+	<string>Rì Cáp cần camera để chụp ảnh nhật ký sắc nét mỗi ngày.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Chỉ dùng khi bạn bật tùy chọn tự động lưu bản sao vào album riêng 2027.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>DUVANSI dùng vị trí để lưu địa điểm chụp cùng khoảnh khắc của bạn.</string>
+	<string>Rì Cáp dùng vị trí để lưu địa điểm chụp cùng khoảnh khắc của bạn.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>

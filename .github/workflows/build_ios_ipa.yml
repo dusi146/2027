@@ -1,0 +1,54 @@
+name: Build iOS IPA (Rì Cáp)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "ios/**"
+      - "lib/**"
+      - "assets/**"
+      - "pubspec.yaml"
+      - ".github/workflows/build_ios_ipa.yml"
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Show Flutter & Xcode versions
+        run: |
+          flutter --version
+          xcodebuild -version
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build iOS release (no codesign)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package unsigned IPA
+        run: |
+          rm -rf build/ios/ipa_out Payload
+          mkdir -p build/ios/ipa_out Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -qry build/ios/ipa_out/RiCap-v1.2.1.ipa Payload
+          ls -lh build/ios/ipa_out/RiCap-v1.2.1.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RiCap-v1.2.1-iOS-IPA
+          path: build/ios/ipa_out/RiCap-v1.2.1.ipa
+          retention-days: 30
