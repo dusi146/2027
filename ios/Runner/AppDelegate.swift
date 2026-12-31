@@ -10,7 +10,7 @@ import UIKit
 import UserNotifications
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, UNUserNotificationCenterDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let locationHelper = LocationHelper()
   private let avatarPicker = AvatarPickerHelper()
 
@@ -23,7 +23,7 @@ import UserNotifications
   }
 
   // Show notification banners even when app is in foreground (useful for "Thử ngay")
-  func userNotificationCenter(
+  override func userNotificationCenter(
     _ center: UNUserNotificationCenter,
     willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
