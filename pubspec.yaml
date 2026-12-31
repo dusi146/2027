@@ -1,7 +1,7 @@
 name: duvansi
 description: "DUVANSI — Nhật ký ảnh mỗi ngày riêng tư, tối ưu cho vivo X200 Pro & iPhone 14 Pro Max."
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.14.0
@@ -23,6 +23,7 @@ flutter:
   assets:
     - assets/images/duvansi_logo.png
     - assets/intro/duvansi_intro.html
+    - assets/intro/duvansi_signature.html
 
   fonts:
     - family: Unbounded

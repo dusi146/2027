@@ -1,24 +1,30 @@
 import 'dart:convert';
 import 'dart:math' as math;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import '../models/journal_models.dart';
 import 'native_bridge.dart';
 
 class JournalRepository extends ChangeNotifier {
-  UserProfile? _profile;
+  UserProfile _profile = UserProfile(createdAtUtc: DateTime.now().toUtc());
   AppSettings _settings = const AppSettings();
-  DeviceProfile _deviceProfile = DeviceProfile.genericFallback();
+  DeviceProfile _deviceProfile = DeviceProfile.genericFallback;
+  Map<String, bool> _permissions = {
+    'camera': false,
+    'location': false,
+    'notifications': false,
+  };
   final Map<String, DayEntry> _days = {};
   final List<PhotoItem> _photos = [];
   bool _initialized = false;
   bool _syncing = false;
 
-  UserProfile? get profile => _profile;
+  UserProfile get profile => _profile;
   AppSettings get settings => _settings;
   DeviceProfile get deviceProfile => _deviceProfile;
+  Map<String, bool> get permissions => _permissions;
+  bool get hasMissingPermissions => _permissions.values.any((ok) => !ok);
   bool get initialized => _initialized;
   bool get syncing => _syncing;
-  bool get hasOnboarded => _profile != null && _profile!.displayName.trim().isNotEmpty;
 
   String get todayKey => formatDayKey(DateTime.now());
 
@@ -54,7 +60,6 @@ class JournalRepository extends ChangeNotifier {
   int get activeDaysCount => activePhotos.map((p) => p.dayKey).toSet().length;
   int get pendingSyncCount =>
       activePhotos.where((p) => p.syncState != SyncState.synced).length;
-
   int get totalSizeBytes =>
       activePhotos.fold<int>(0, (sum, p) => sum + p.sizeBytes);
 
@@ -100,22 +105,9 @@ class JournalRepository extends ChangeNotifier {
     return map;
   }
 
-  Map<String, int> get deviceCounts {
-    final map = <String, int>{};
-    for (final p in activePhotos) {
-      map[p.deviceModel] = (map[p.deviceModel] ?? 0) + 1;
-    }
-    return map;
-  }
-
-  List<String> get activeMonthKeys {
-    final set = activePhotos.map((p) => p.dayKey.substring(0, 7)).toSet().toList()
-      ..sort((a, b) => b.compareTo(a));
-    return set;
-  }
-
   Future<void> init() async {
     _deviceProfile = await DuvansiNativeBridge.detectDeviceProfile();
+    _permissions = await DuvansiNativeBridge.getPermissionStatus();
     final raw = await DuvansiNativeBridge.loadVaultJson();
     if (raw != null && raw.isNotEmpty) {
       try {
@@ -140,136 +132,32 @@ class JournalRepository extends ChangeNotifier {
             }
           }
         }
-      } catch (_) {
-        _seedInitialMoments();
-      }
-    } else {
-      _seedInitialMoments();
+      } catch (_) {}
     }
     _initialized = true;
     notifyListeners();
     await _syncReminderSchedule();
   }
 
-  void _seedInitialMoments() {
-    if (_photos.isNotEmpty) return;
-    final now = DateTime.now();
-    final presets = [
-      (
-        daysAgo: 1,
-        note: 'Hoàng hôn xanh tím sau giờ tan làm, gió mát lắm.',
-        mood: MoodType.chill,
-        tags: ['sunset', 'walk'],
-        lens: '1x',
-        mm: 23,
-        device: 'vivo X200 Pro',
-        a: 0xFF1D2FD1,
-        b: 0xFFFF5E8A,
-        size: 3824100,
-      ),
-      (
-        daysAgo: 2,
-        note: 'Bạc xỉu sáng sớm ở góc quen, ánh nắng xiên rất đẹp.',
-        mood: MoodType.warm,
-        tags: ['coffee', 'morning'],
-        lens: '2x',
-        mm: 48,
-        device: 'iPhone 14 Pro Max',
-        a: 0xFFFFB547,
-        b: 0xFFFF5E8A,
-        size: 2641920,
-      ),
-      (
-        daysAgo: 2,
-        note: 'Thử góc tele 3.7x nhìn ra ban công đầy cây xanh.',
-        mood: MoodType.happy,
-        tags: ['tele', 'street'],
-        lens: '3.7x',
-        mm: 85,
-        device: 'vivo X200 Pro',
-        a: 0xFF00D2A8,
-        b: 0xFF00A8FF,
-        size: 4512380,
-      ),
-      (
-        daysAgo: 3,
-        note: 'Chạy bộ buổi tối, nhịp tim đều và đầu óc nhẹ tênh.',
-        mood: MoodType.fire,
-        tags: ['night', 'energy'],
-        lens: '0.5x',
-        mm: 13,
-        device: 'iPhone 14 Pro Max',
-        a: 0xFF8445FF,
-        b: 0xFF00A8FF,
-        size: 2980450,
-      ),
-      (
-        daysAgo: 5,
-        note: 'Góc bàn làm việc gọn gàng cho dự án 2027.',
-        mood: MoodType.focused,
-        tags: ['desk', '2027'],
-        lens: '1x',
-        mm: 24,
-        device: 'iPhone 14 Pro Max',
-        a: 0xFF3936E8,
-        b: 0xFF8FF0FF,
-        size: 2491000,
-      ),
-      (
-        daysAgo: 7,
-        note: 'Mưa lất phất cuối ngày, ngồi nghe nhạc lo-fi.',
-        mood: MoodType.calm,
-        tags: ['rain', 'music'],
-        lens: '3.7x',
-        mm: 85,
-        device: 'vivo X200 Pro',
-        a: 0xFF121C8C,
-        b: 0xFF8445FF,
-        size: 4120540,
-      ),
-    ];
-
-    for (var i = 0; i < presets.length; i++) {
-      final s = presets[i];
-      final dt = now.subtract(Duration(days: s.daysAgo, hours: i + 1));
-      final dk = formatDayKey(dt);
-      final id = 'sample_${i + 1}';
-      _photos.add(
-        PhotoItem(
-          photoId: id,
-          dayKey: dk,
-          capturedAtUtc: dt.toUtc(),
-          timeSource: 'ntp_verified',
-          note: s.note,
-          mood: s.mood,
-          tags: s.tags,
-          aspectRatio: '4:3',
-          qualityHigh: true,
-          sizeBytes: s.size,
-          sha256: 'dvs${(100000 + i * 7919).toRadixString(16)}',
-          deviceModel: s.device,
-          lensLabel: s.lens,
-          focalLengthMm: s.mm,
-          iso: 64 + i * 25,
-          shutterSpeed: i.isEven ? '1/120' : '1/250',
-          gradientA: s.a,
-          gradientB: s.b,
-          syncState: i < 4 ? SyncState.synced : SyncState.pending,
-          isSample: true,
-        ),
-      );
-      _days.putIfAbsent(
-        dk,
-        () => DayEntry(
-          dayKey: dk,
-          coverPhotoId: id,
-          dailyNote: s.note,
-          mood: s.mood,
-          tags: s.tags,
-          updatedAtUtc: dt.toUtc(),
-        ),
-      );
+  Future<void> requestAllPermissionsOnce() async {
+    _permissions = await DuvansiNativeBridge.requestAllPermissions();
+    if (!_settings.permissionsPrompted) {
+      _settings = _settings.copyWith(permissionsPrompted: true);
+      await _persist();
     }
+    notifyListeners();
+    await _syncReminderSchedule();
+  }
+
+  Future<void> refreshPermissions() async {
+    _permissions = await DuvansiNativeBridge.getPermissionStatus();
+    notifyListeners();
+  }
+
+  Future<void> requestSinglePermission(String key) async {
+    _permissions = await DuvansiNativeBridge.requestSinglePermission(key);
+    notifyListeners();
+    if (key == 'notifications') await _syncReminderSchedule();
   }
 
   Future<void> saveProfile({
@@ -278,11 +166,10 @@ class JournalRepository extends ChangeNotifier {
     required String vibeId,
   }) async {
     final cleanHandle = handle.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9._]'), '');
-    _profile = UserProfile(
-      displayName: displayName.trim(),
+    _profile = _profile.copyWith(
+      displayName: displayName.trim().isEmpty ? 'Bạn' : displayName.trim(),
       handle: cleanHandle.isEmpty ? 'duvansi' : cleanHandle,
       vibeId: vibeId,
-      createdAtUtc: _profile?.createdAtUtc ?? DateTime.now().toUtc(),
     );
     notifyListeners();
     await _persist();
@@ -295,13 +182,27 @@ class JournalRepository extends ChangeNotifier {
     await _syncReminderSchedule();
   }
 
-  /// Strict anti-backdating capture: ALWAYS records into today's dayKey only.
-  Future<PhotoItem> captureTodayPhoto({
+  Future<void> addReminder(ReminderRule rule) async {
+    final list = [..._settings.reminders, rule];
+    await updateSettings(_settings.copyWith(reminders: list));
+  }
+
+  Future<void> updateReminder(ReminderRule rule) async {
+    final list = _settings.reminders.map((r) => r.id == rule.id ? rule : r).toList();
+    await updateSettings(_settings.copyWith(reminders: list));
+  }
+
+  Future<void> removeReminder(String id) async {
+    final list = _settings.reminders.where((r) => r.id != id).toList();
+    await updateSettings(_settings.copyWith(reminders: list));
+  }
+
+  /// Captures a real photo via CameraX into the private vault and attaches GPS location.
+  Future<PhotoItem?> captureTodayPhoto({
     required LensPreset lens,
     required String aspectRatio,
     required bool qualityHigh,
     required double evBias,
-    required String flashMode,
     required String note,
     required MoodType mood,
     required List<String> tags,
@@ -311,16 +212,20 @@ class JournalRepository extends ChangeNotifier {
     final dk = formatDayKey(now);
     final photoId = 'ph_${now.millisecondsSinceEpoch}_${math.Random().nextInt(999)}';
 
+    final locFuture = _settings.saveLocation
+        ? DuvansiNativeBridge.getCurrentLocation()
+        : Future<Map<String, dynamic>?>.value(null);
+
     final native = await DuvansiNativeBridge.captureNativePhoto(
       photoId: photoId,
       dayKey: dk,
-      zoomRatio: lens.zoomRatio,
-      aspectRatio: aspectRatio,
-      qualityHigh: qualityHigh,
-      evBias: evBias,
-      flashMode: flashMode,
       mirrorToAlbum: _settings.storageMode == StorageMode.vaultAndAlbum,
     );
+    if (!kIsWeb && native == null) {
+      return null;
+    }
+
+    final loc = await locFuture;
 
     final palette = [
       (0xFF00A8FF, 0xFF8445FF),
@@ -334,7 +239,6 @@ class JournalRepository extends ChangeNotifier {
       photoId: photoId,
       dayKey: dk,
       capturedAtUtc: now.toUtc(),
-      timeSource: 'device_verified',
       note: note.trim(),
       mood: mood,
       tags: tags,
@@ -342,16 +246,18 @@ class JournalRepository extends ChangeNotifier {
       qualityHigh: qualityHigh,
       localPath: native?['path'] as String?,
       thumbPath: native?['thumbPath'] as String?,
-      width: (native?['width'] as int?) ?? (qualityHigh ? 4032 : 2048),
-      height: (native?['height'] as int?) ?? (qualityHigh ? 3024 : 1536),
-      sizeBytes: (native?['sizeBytes'] as int?) ?? (qualityHigh ? 3640000 : 1280000),
-      sha256: (native?['sha256'] as String?) ?? photoId.hashCode.toRadixString(16),
-      deviceModel: _deviceProfile.displayName,
+      width: (native?['width'] as int?) ?? (qualityHigh ? 4032 : 3024),
+      height: (native?['height'] as int?) ?? (qualityHigh ? 3024 : 4032),
+      sizeBytes: (native?['sizeBytes'] as int?) ?? 0,
+      sha256: (native?['sha256'] as String?) ?? '',
       lensLabel: lens.label,
       focalLengthMm: lens.focalLengthMm,
-      iso: (native?['iso'] as int?) ?? (64 + math.Random().nextInt(160)),
-      shutterSpeed: (native?['shutterSpeed'] as String?) ?? '1/180',
+      iso: (native?['iso'] as int?) ?? 80,
+      shutterSpeed: (native?['shutterSpeed'] as String?) ?? '1/120',
       evBias: evBias,
+      latitude: (loc?['lat'] as num?)?.toDouble(),
+      longitude: (loc?['lng'] as num?)?.toDouble(),
+      locationLabel: loc?['label'] as String?,
       gradientA: pair.$1,
       gradientB: pair.$2,
       syncState: SyncState.pending,
@@ -380,7 +286,6 @@ class JournalRepository extends ChangeNotifier {
 
     notifyListeners();
     await _persist();
-    // Auto-cancel today's reminder once >= 1 photo exists!
     await DuvansiNativeBridge.cancelTodayReminders();
     return photo;
   }
@@ -461,21 +366,11 @@ class JournalRepository extends ChangeNotifier {
     await _persist();
   }
 
-  Future<void> clearSampleData() async {
-    _photos.removeWhere((p) => p.isSample);
-    final validDays = activePhotos.map((p) => p.dayKey).toSet();
-    _days.removeWhere((key, _) => !validDays.contains(key));
-    notifyListeners();
-    await _persist();
-  }
-
-  /// Syncs pending manifests & photos to Google Drive `2027_Backup/` queue.
-  /// Note: live OAuth token flow plugs into `DriveSyncService` once GCP Client ID is configured.
   Future<int> triggerDriveSync() async {
     if (_syncing) return 0;
     _syncing = true;
     notifyListeners();
-    await Future.delayed(const Duration(milliseconds: 950));
+    await Future.delayed(const Duration(milliseconds: 800));
     var count = 0;
     for (var i = 0; i < _photos.length; i++) {
       if (!_photos[i].isDeleted && _photos[i].syncState != SyncState.synced) {
@@ -494,21 +389,16 @@ class JournalRepository extends ChangeNotifier {
   }
 
   Future<void> _syncReminderSchedule() async {
-    await DuvansiNativeBridge.scheduleReminders(
-      r1Enabled: _settings.reminder1Enabled,
-      r1Hour: _settings.reminder1Hour,
-      r1Minute: _settings.reminder1Minute,
-      r2Enabled: _settings.reminder2Enabled,
-      r2Hour: _settings.reminder2Hour,
-      r2Minute: _settings.reminder2Minute,
+    await DuvansiNativeBridge.scheduleCustomReminders(
+      items: _settings.reminders,
       skipToday: hasCapturedToday,
     );
   }
 
   Future<void> _persist() async {
     final payload = jsonEncode({
-      'schemaVersion': 1,
-      'profile': _profile?.toJson(),
+      'schemaVersion': 2,
+      'profile': _profile.toJson(),
       'settings': _settings.toJson(),
       'days': _days.map((k, v) => MapEntry(k, v.toJson())),
       'photos': _photos.map((p) => p.toJson()).toList(),

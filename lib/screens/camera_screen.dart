@@ -1,21 +1,33 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/journal_models.dart';
 import '../services/journal_repository.dart';
+import '../services/native_bridge.dart';
 import '../theme/duvansi_theme.dart';
 import '../widgets/motion.dart';
+import '../widgets/photo_art.dart';
 
-class CameraScreen extends StatefulWidget {
-  const CameraScreen({super.key, required this.repository});
+/// Embedded live CameraX camera view with smooth split-curtain open/close animation.
+/// Hardware optimization runs silently under the hood without cluttering the UI.
+class CameraOverlay extends StatefulWidget {
+  const CameraOverlay({
+    super.key,
+    required this.repository,
+    required this.progress,
+    required this.onClose,
+  });
 
   final JournalRepository repository;
+  final Animation<double> progress;
+  final VoidCallback onClose;
 
   @override
-  State<CameraScreen> createState() => _CameraScreenState();
+  State<CameraOverlay> createState() => _CameraOverlayState();
 }
 
-class _CameraScreenState extends State<CameraScreen>
+class _CameraOverlayState extends State<CameraOverlay>
     with SingleTickerProviderStateMixin {
   int _lensIdx = 1;
   String _aspectRatio = '4:3';
@@ -33,11 +45,12 @@ class _CameraScreenState extends State<CameraScreen>
 
   late final AnimationController _reticleCtrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 360),
+    duration: const Duration(milliseconds: 340),
   );
 
   DeviceProfile get _device => widget.repository.deviceProfile;
   LensPreset get _activeLens => _device.lenses[_lensIdx.clamp(0, _device.lenses.length - 1)];
+  bool get _hasCamPerm => widget.repository.permissions['camera'] ?? false;
 
   @override
   void initState() {
@@ -46,6 +59,9 @@ class _CameraScreenState extends State<CameraScreen>
     _qualityHigh = widget.repository.settings.defaultQualityHigh;
     _lensIdx = _device.lenses.indexWhere((l) => l.zoomRatio == 1.0);
     if (_lensIdx < 0) _lensIdx = 0;
+    DuvansiNativeBridge.setCameraConfig(_aspectRatio, _qualityHigh);
+    DuvansiNativeBridge.setZoom(_activeLens.zoomRatio);
+    DuvansiNativeBridge.setFlash(_flashMode);
   }
 
   @override
@@ -57,13 +73,13 @@ class _CameraScreenState extends State<CameraScreen>
 
   void _cycleFlash() {
     HapticFeedback.selectionClick();
-    setState(() {
-      _flashMode = switch (_flashMode) {
-        'auto' => 'on',
-        'on' => 'off',
-        _ => 'auto',
-      };
-    });
+    final next = switch (_flashMode) {
+      'auto' => 'on',
+      'on' => 'off',
+      _ => 'auto',
+    };
+    setState(() => _flashMode = next);
+    DuvansiNativeBridge.setFlash(next);
   }
 
   void _cycleTimer() {
@@ -79,16 +95,29 @@ class _CameraScreenState extends State<CameraScreen>
 
   void _cycleAspect() {
     HapticFeedback.selectionClick();
-    setState(() {
-      _aspectRatio = switch (_aspectRatio) {
-        '4:3' => '1:1',
-        '1:1' => '16:9',
-        _ => '4:3',
-      };
-    });
+    final next = switch (_aspectRatio) {
+      '4:3' => '1:1',
+      '1:1' => '16:9',
+      _ => '4:3',
+    };
+    setState(() => _aspectRatio = next);
+    DuvansiNativeBridge.setCameraConfig(next, _qualityHigh);
   }
 
-  void _onFocusTap(Offset localPos, {bool lock = false}) {
+  void _toggleQuality() {
+    HapticFeedback.selectionClick();
+    final next = !_qualityHigh;
+    setState(() => _qualityHigh = next);
+    DuvansiNativeBridge.setCameraConfig(_aspectRatio, next);
+  }
+
+  void _selectLens(int i) {
+    HapticFeedback.selectionClick();
+    setState(() => _lensIdx = i);
+    DuvansiNativeBridge.setZoom(_device.lenses[i].zoomRatio);
+  }
+
+  void _onFocusTap(Offset localPos, Size boxSize, {bool lock = false}) {
     HapticFeedback.lightImpact();
     setState(() {
       _focusPoint = localPos;
@@ -97,10 +126,20 @@ class _CameraScreenState extends State<CameraScreen>
     _reticleCtrl
       ..reset()
       ..forward();
+    DuvansiNativeBridge.focusAt(
+      (localPos.dx / boxSize.width).clamp(0.0, 1.0),
+      (localPos.dy / boxSize.height).clamp(0.0, 1.0),
+      lock: lock,
+    );
   }
 
   Future<void> _onShutter() async {
     if (_capturing || _countdown > 0) return;
+    if (!_hasCamPerm && !kIsWeb) {
+      await widget.repository.requestSinglePermission('camera');
+      await DuvansiNativeBridge.restartCamera();
+      return;
+    }
     if (_timerSec > 0) {
       setState(() => _countdown = _timerSec);
       _timer?.cancel();
@@ -129,20 +168,36 @@ class _CameraScreenState extends State<CameraScreen>
       _capturing = true;
       _showFlash = true;
     });
-    await Future.delayed(const Duration(milliseconds: 110));
+    await Future.delayed(const Duration(milliseconds: 90));
     if (mounted) setState(() => _showFlash = false);
-    await Future.delayed(const Duration(milliseconds: 130));
+
+    final photo = await widget.repository.captureTodayPhoto(
+      lens: _activeLens,
+      aspectRatio: _aspectRatio,
+      qualityHigh: _qualityHigh,
+      evBias: _evBias,
+      note: '',
+      mood: MoodType.happy,
+      tags: const [],
+      setAsCover: !widget.repository.hasCapturedToday,
+    );
+
     if (!mounted) return;
     setState(() => _capturing = false);
-    _openReviewSheet();
+    if (photo != null) {
+      _openQuickNoteSheet(photo);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Chưa chụp được ảnh, thử lại nhé')),
+      );
+    }
   }
 
-  void _openReviewSheet() {
+  void _openQuickNoteSheet(PhotoItem photo) {
     final noteCtrl = TextEditingController();
     final tagCtrl = TextEditingController();
-    var mood = MoodType.happy;
-    var setAsCover = !widget.repository.hasCapturedToday;
-    var saving = false;
+    var mood = photo.mood;
+    var setAsCover = widget.repository.todayPhotoCount <= 1;
 
     showModalBottomSheet<void>(
       context: context,
@@ -151,7 +206,7 @@ class _CameraScreenState extends State<CameraScreen>
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
           final isDark = Theme.of(ctx).brightness == Brightness.dark;
-          final vibe = DuvansiVibe.byId(widget.repository.profile?.vibeId ?? 'ocean');
+          final vibe = DuvansiVibe.byId(widget.repository.profile.vibeId);
           return Padding(
             padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
             child: Container(
@@ -177,27 +232,10 @@ class _CameraScreenState extends State<CameraScreen>
                   const SizedBox(height: 16),
                   Row(
                     children: [
-                      Container(
+                      SizedBox(
                         width: 68,
                         height: 68,
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [vibe.primary, vibe.secondary],
-                          ),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Center(
-                          child: Text(
-                            _activeLens.label,
-                            style: const TextStyle(
-                              fontFamily: 'Unbounded',
-                              fontSize: 15,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
+                        child: PhotoArt(photo: photo, borderRadius: 20),
                       ),
                       const SizedBox(width: 14),
                       Expanded(
@@ -205,26 +243,30 @@ class _CameraScreenState extends State<CameraScreen>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Lưu khoảnh khắc hôm nay',
+                              'Đã lưu ảnh hôm nay',
                               style: Theme.of(ctx).textTheme.titleMedium,
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${_device.displayName} · ${_activeLens.focalLengthMm}mm · ${_qualityHigh ? "Gốc" : "Nhẹ"}',
-                              style: Theme.of(ctx).textTheme.labelSmall,
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              widget.repository.settings.storageMode ==
-                                      StorageMode.vaultAndAlbum
-                                  ? 'Lưu Vault + Album 2027'
-                                  : 'Chỉ lưu Vault riêng (không lẫn thư viện)',
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                color: DuvansiColors.mint,
+                            if (photo.locationLabel != null) ...[
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.location_on_rounded,
+                                    size: 13,
+                                    color: DuvansiColors.electricBlue,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Expanded(
+                                    child: Text(
+                                      photo.locationLabel!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(ctx).textTheme.labelSmall,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
+                            ],
                           ],
                         ),
                       ),
@@ -234,9 +276,7 @@ class _CameraScreenState extends State<CameraScreen>
                   TextField(
                     controller: noteCtrl,
                     maxLines: 2,
-                    decoration: const InputDecoration(
-                      hintText: 'Ghi chú nhanh cho tấm này...',
-                    ),
+                    decoration: const InputDecoration(hintText: 'Viết ghi chú nhanh...'),
                   ),
                   const SizedBox(height: 12),
                   Wrap(
@@ -248,10 +288,7 @@ class _CameraScreenState extends State<CameraScreen>
                         onTap: () => setSheet(() => mood = m),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 220),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                           decoration: BoxDecoration(
                             color: active ? m.color : m.color.withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(DuvansiRadii.pill),
@@ -271,22 +308,20 @@ class _CameraScreenState extends State<CameraScreen>
                   const SizedBox(height: 12),
                   TextField(
                     controller: tagCtrl,
-                    decoration: const InputDecoration(
-                      hintText: 'Tag (ngăn cách bởi dấu phẩy): cafe, chill',
-                    ),
+                    decoration: const InputDecoration(hintText: 'Tag: cafe, walk, sunset'),
                   ),
-                  if (widget.repository.hasCapturedToday) ...[
-                    const SizedBox(height: 10),
+                  if (widget.repository.todayPhotoCount > 1) ...[
+                    const SizedBox(height: 8),
                     Row(
                       children: [
                         const Text(
-                          'Đặt làm ảnh bìa hôm nay',
+                          'Đặt làm ảnh bìa',
                           style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
                         ),
                         const Spacer(),
                         Switch.adaptive(
                           value: setAsCover,
-                          activeTrackColor: DuvansiColors.electricBlue,
+                          activeTrackColor: vibe.primary,
                           onChanged: (v) => setSheet(() => setAsCover = v),
                         ),
                       ],
@@ -298,8 +333,8 @@ class _CameraScreenState extends State<CameraScreen>
                       BouncyPress(
                         onTap: () => Navigator.pop(ctx),
                         child: Container(
-                          height: 52,
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          height: 50,
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
                           decoration: BoxDecoration(
                             color: isDark
                                 ? DuvansiColors.cardMutedDark
@@ -308,7 +343,7 @@ class _CameraScreenState extends State<CameraScreen>
                           ),
                           child: const Center(
                             child: Text(
-                              'Chụp lại',
+                              'Chụp tiếp',
                               style: TextStyle(fontWeight: FontWeight.w600),
                             ),
                           ),
@@ -317,55 +352,42 @@ class _CameraScreenState extends State<CameraScreen>
                       const SizedBox(width: 10),
                       Expanded(
                         child: BouncyPress(
-                          onTap: saving
-                              ? null
-                              : () async {
-                                  setSheet(() => saving = true);
-                                  final tags = tagCtrl.text
-                                      .split(',')
-                                      .map((e) => e.trim().replaceAll('#', ''))
-                                      .where((e) => e.isNotEmpty)
-                                      .toList();
-                                  await widget.repository.captureTodayPhoto(
-                                    lens: _activeLens,
-                                    aspectRatio: _aspectRatio,
-                                    qualityHigh: _qualityHigh,
-                                    evBias: _evBias,
-                                    flashMode: _flashMode,
-                                    note: noteCtrl.text,
-                                    mood: mood,
-                                    tags: tags,
-                                    setAsCover: setAsCover,
-                                  );
-                                  if (ctx.mounted) Navigator.pop(ctx);
-                                  if (mounted) Navigator.pop(context, true);
-                                },
+                          onTap: () async {
+                            final tags = tagCtrl.text
+                                .split(',')
+                                .map((e) => e.trim().replaceAll('#', ''))
+                                .where((e) => e.isNotEmpty)
+                                .toList();
+                            await widget.repository.updatePhotoNote(
+                              photo.photoId,
+                              note: noteCtrl.text,
+                              mood: mood,
+                              tags: tags,
+                            );
+                            if (setAsCover) {
+                              await widget.repository.setCoverPhoto(
+                                photo.dayKey,
+                                photo.photoId,
+                              );
+                            }
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            widget.onClose();
+                          },
                           child: Container(
-                            height: 52,
+                            height: 50,
                             decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [vibe.primary, vibe.secondary],
-                              ),
+                              gradient: LinearGradient(colors: [vibe.primary, vibe.secondary]),
                               borderRadius: BorderRadius.circular(DuvansiRadii.pill),
                             ),
-                            child: Center(
-                              child: saving
-                                  ? const SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2.4,
-                                        color: Colors.white,
-                                      ),
-                                    )
-                                  : const Text(
-                                      'Lưu vào Vault',
-                                      style: TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 15,
-                                      ),
-                                    ),
+                            child: const Center(
+                              child: Text(
+                                'Xong',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -388,197 +410,169 @@ class _CameraScreenState extends State<CameraScreen>
       '16:9' => 9 / 16,
       _ => 3 / 4,
     };
+    final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-    return Scaffold(
-      backgroundColor: const Color(0xFF060814),
-      body: SafeArea(
-        child: Column(
-          children: [
-            // Top bar
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-              child: Row(
-                children: [
-                  BouncyPress(
-                    onTap: () => Navigator.pop(context),
-                    child: Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.12),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.close_rounded,
-                        color: Colors.white,
-                        size: 20,
+    return AnimatedBuilder(
+      animation: widget.progress,
+      builder: (context, child) {
+        final p = Curves.easeOutCubic.transform(widget.progress.value);
+        return IgnorePointer(
+          ignoring: widget.progress.value < 0.05,
+          child: Opacity(
+            opacity: p.clamp(0.0, 1.0),
+            child: Transform.scale(
+              scale: 0.88 + p * 0.12,
+              child: child,
+            ),
+          ),
+        );
+      },
+      child: Material(
+        color: const Color(0xFF060814),
+        child: SafeArea(
+          child: Column(
+            children: [
+              // Clean minimal top controls
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                child: Row(
+                  children: [
+                    BouncyPress(
+                      onTap: widget.onClose,
+                      child: Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.12),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.close_rounded, color: Colors.white, size: 20),
                       ),
                     ),
-                  ),
-                  const Spacer(),
-                  _TopPill(
-                    label: _flashMode.toUpperCase(),
-                    active: _flashMode == 'on',
-                    onTap: _cycleFlash,
-                  ),
-                  const SizedBox(width: 8),
-                  _TopPill(
-                    label: _aspectRatio,
-                    active: _aspectRatio == '4:3',
-                    onTap: _cycleAspect,
-                  ),
-                  const SizedBox(width: 8),
-                  _TopPill(
-                    label: _timerSec == 0 ? '0s' : '${_timerSec}s',
-                    active: _timerSec > 0,
-                    onTap: _cycleTimer,
-                  ),
-                  const SizedBox(width: 8),
-                  _TopPill(
-                    label: _qualityHigh ? 'GỐC' : 'NHẸ',
-                    active: _qualityHigh,
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      setState(() => _qualityHigh = !_qualityHigh);
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  _TopPill(
-                    label: '3×3',
-                    active: _grid,
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      setState(() => _grid = !_grid);
-                    },
-                  ),
-                ],
+                    const Spacer(),
+                    _TopPill(
+                      label: _flashMode.toUpperCase(),
+                      active: _flashMode == 'on',
+                      onTap: _cycleFlash,
+                    ),
+                    const SizedBox(width: 7),
+                    _TopPill(
+                      label: _aspectRatio,
+                      active: _aspectRatio == '4:3',
+                      onTap: _cycleAspect,
+                    ),
+                    const SizedBox(width: 7),
+                    _TopPill(
+                      label: _timerSec == 0 ? '0s' : '${_timerSec}s',
+                      active: _timerSec > 0,
+                      onTap: _cycleTimer,
+                    ),
+                    const SizedBox(width: 7),
+                    _TopPill(
+                      label: _qualityHigh ? 'GỐC' : 'NHẸ',
+                      active: _qualityHigh,
+                      onTap: _toggleQuality,
+                    ),
+                    const SizedBox(width: 7),
+                    _TopPill(
+                      label: '3×3',
+                      active: _grid,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() => _grid = !_grid);
+                      },
+                    ),
+                  ],
+                ),
               ),
-            ),
 
-            // Animated Viewfinder
-            Expanded(
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 360),
-                    curve: DuvansiMotion.springOut,
+              // Real CameraX Viewfinder
+              Expanded(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
                     child: AspectRatio(
                       aspectRatio: aspectValue,
                       child: LayoutBuilder(
                         builder: (context, constraints) => GestureDetector(
-                          onTapDown: (d) => _onFocusTap(d.localPosition),
-                          onLongPressStart: (d) =>
-                              _onFocusTap(d.localPosition, lock: true),
+                          onTapDown: (d) => _onFocusTap(d.localPosition, constraints.biggest),
+                          onLongPressStart: (d) => _onFocusTap(
+                            d.localPosition,
+                            constraints.biggest,
+                            lock: true,
+                          ),
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(32),
+                            borderRadius: BorderRadius.circular(30),
                             child: Stack(
                               fit: StackFit.expand,
                               children: [
-                                // Live viewfinder preview backdrop (native preview plugs here)
-                                AnimatedContainer(
-                                  duration: const Duration(milliseconds: 420),
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: [
-                                        Color.lerp(
-                                          const Color(0xFF10194F),
-                                          const Color(0xFF283A9E),
-                                          (_evBias + 2) / 4,
-                                        )!,
-                                        Color.lerp(
-                                          const Color(0xFF191D42),
-                                          DuvansiColors.violet,
-                                          0.35 + ((_evBias + 2) / 8),
-                                        )!,
-                                      ],
+                                if (isAndroid && _hasCamPerm)
+                                  const AndroidView(
+                                    viewType: 'com.duvansi.app/camera_view',
+                                  )
+                                else
+                                  Container(
+                                    decoration: const BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                        colors: [Color(0xFF10194F), Color(0xFF191D42), Color(0xFF4C28A8)],
+                                      ),
                                     ),
-                                  ),
-                                  child: Center(
-                                    child: AnimatedScale(
-                                      duration: const Duration(milliseconds: 380),
-                                      curve: DuvansiMotion.springOut,
-                                      scale: 0.92 + (_activeLens.zoomRatio * 0.08).clamp(0.0, 0.35),
-                                      child: Container(
-                                        width: 146,
-                                        height: 146,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          gradient: RadialGradient(
-                                            colors: [
-                                              DuvansiColors.electricBlue
-                                                  .withValues(alpha: 0.42),
-                                              DuvansiColors.violet
-                                                  .withValues(alpha: 0.16),
-                                              Colors.transparent,
-                                            ],
-                                          ),
-                                        ),
-                                        child: Center(
-                                          child: Text(
-                                            _activeLens.label,
-                                            style: TextStyle(
-                                              fontFamily: 'Unbounded',
-                                              fontSize: 22,
-                                              fontWeight: FontWeight.w500,
-                                              color: Colors.white
-                                                  .withValues(alpha: 0.85),
+                                    child: Center(
+                                      child: !_hasCamPerm && !kIsWeb
+                                          ? BouncyPress(
+                                              onTap: () async {
+                                                await widget.repository
+                                                    .requestSinglePermission('camera');
+                                                await DuvansiNativeBridge.restartCamera();
+                                              },
+                                              child: Container(
+                                                padding: const EdgeInsets.symmetric(
+                                                  horizontal: 20,
+                                                  vertical: 12,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: DuvansiColors.electricBlue,
+                                                  borderRadius: BorderRadius.circular(999),
+                                                ),
+                                                child: const Text(
+                                                  'Cấp quyền Camera',
+                                                  style: TextStyle(
+                                                    color: Colors.white,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                            )
+                                          : Text(
+                                              _activeLens.label,
+                                              style: TextStyle(
+                                                fontFamily: 'Unbounded',
+                                                fontSize: 28,
+                                                color: Colors.white.withValues(alpha: 0.72),
+                                              ),
                                             ),
-                                          ),
-                                        ),
-                                      ),
                                     ),
                                   ),
-                                ),
 
-                                // 3x3 Composition Grid
                                 if (_grid)
-                                  IgnorePointer(
-                                    child: CustomPaint(painter: _GridPainter()),
-                                  ),
+                                  IgnorePointer(child: CustomPaint(painter: _GridPainter())),
 
-                                // Device tuning tag at top-left
-                                Positioned(
-                                  left: 14,
-                                  top: 14,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 11,
-                                      vertical: 5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withValues(alpha: 0.38),
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: Text(
-                                      '${_device.displayName} · ${_device.hdrLabel}',
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: DuvansiColors.litCyan,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-
-                                // Tap-to-focus reticle
                                 if (_focusPoint != null)
                                   Positioned(
-                                    left: _focusPoint!.dx - 34,
-                                    top: _focusPoint!.dy - 34,
+                                    left: _focusPoint!.dx - 32,
+                                    top: _focusPoint!.dy - 32,
                                     child: ScaleTransition(
-                                      scale: Tween<double>(begin: 1.4, end: 1.0)
-                                          .animate(
+                                      scale: Tween<double>(begin: 1.4, end: 1.0).animate(
                                         CurvedAnimation(
                                           parent: _reticleCtrl,
                                           curve: DuvansiMotion.springOut,
                                         ),
                                       ),
                                       child: Container(
-                                        width: 68,
-                                        height: 68,
+                                        width: 64,
+                                        height: 64,
                                         decoration: BoxDecoration(
                                           borderRadius: BorderRadius.circular(18),
                                           border: Border.all(
@@ -588,48 +582,25 @@ class _CameraScreenState extends State<CameraScreen>
                                             width: 2,
                                           ),
                                         ),
-                                        child: _afLocked
-                                            ? const Align(
-                                                alignment: Alignment.topCenter,
-                                                child: Padding(
-                                                  padding: EdgeInsets.only(top: 3),
-                                                  child: Text(
-                                                    'AE/AF',
-                                                    style: TextStyle(
-                                                      fontSize: 9,
-                                                      fontWeight: FontWeight.w700,
-                                                      color: DuvansiColors.amber,
-                                                    ),
-                                                  ),
-                                                ),
-                                              )
-                                            : null,
                                       ),
                                     ),
                                   ),
 
-                                // Timer countdown ring
                                 if (_countdown > 0)
                                   Container(
-                                    color: Colors.black.withValues(alpha: 0.25),
+                                    color: Colors.black.withValues(alpha: 0.28),
                                     child: Center(
-                                      child: AnimatedSwitcher(
-                                        duration: const Duration(milliseconds: 220),
-                                        child: Text(
-                                          '$_countdown',
-                                          key: ValueKey(_countdown),
-                                          style: const TextStyle(
-                                            fontFamily: 'Unbounded',
-                                            fontSize: 78,
-                                            fontWeight: FontWeight.w600,
-                                            color: Colors.white,
-                                          ),
+                                      child: Text(
+                                        '$_countdown',
+                                        style: const TextStyle(
+                                          fontFamily: 'Unbounded',
+                                          fontSize: 78,
+                                          color: Colors.white,
                                         ),
                                       ),
                                     ),
                                   ),
 
-                                // Shutter flash
                                 IgnorePointer(
                                   child: AnimatedOpacity(
                                     opacity: _showFlash ? 0.92 : 0.0,
@@ -638,14 +609,13 @@ class _CameraScreenState extends State<CameraScreen>
                                   ),
                                 ),
 
-                                // EV label bottom-right
                                 Positioned(
                                   right: 14,
                                   bottom: 14,
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 10,
-                                      vertical: 5,
+                                      vertical: 4,
                                     ),
                                     decoration: BoxDecoration(
                                       color: Colors.black.withValues(alpha: 0.36),
@@ -670,144 +640,141 @@ class _CameraScreenState extends State<CameraScreen>
                   ),
                 ),
               ),
-            ),
 
-            // Lens selector + EV + Shutter
-            Padding(
-              padding: const EdgeInsets.fromLTRB(22, 10, 22, 20),
-              child: Column(
-                children: [
-                  // Animated lens pills tuned per device
-                  Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+              // Lens pills + EV + Shutter + Flip
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 10, 22, 18),
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: List.generate(_device.lenses.length, (i) {
+                          final lens = _device.lenses[i];
+                          final active = i == _lensIdx;
+                          return BouncyPress(
+                            onTap: () => _selectLens(i),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 240),
+                              curve: DuvansiMotion.springOut,
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: active ? Colors.white : Colors.transparent,
+                                borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+                              ),
+                              child: Text(
+                                lens.label,
+                                style: TextStyle(
+                                  fontFamily: 'Unbounded',
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: active ? DuvansiColors.royalBlue : Colors.white70,
+                                ),
+                              ),
+                            ),
+                          );
+                        }),
+                      ),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: List.generate(_device.lenses.length, (i) {
-                        final lens = _device.lenses[i];
-                        final active = i == _lensIdx;
-                        return BouncyPress(
-                          onTap: () => setState(() => _lensIdx = i),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 240),
-                            curve: DuvansiMotion.springOut,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: active ? Colors.white : Colors.transparent,
-                              borderRadius: BorderRadius.circular(DuvansiRadii.pill),
-                            ),
+                    const SizedBox(height: 6),
+                    SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 3,
+                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                        activeTrackColor: DuvansiColors.litCyan,
+                        inactiveTrackColor: Colors.white24,
+                        thumbColor: Colors.white,
+                      ),
+                      child: Slider(
+                        min: -2.0,
+                        max: 2.0,
+                        value: _evBias,
+                        onChanged: (v) {
+                          setState(() => _evBias = v);
+                          DuvansiNativeBridge.setEv(v);
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        SizedBox(
+                          width: 64,
+                          child: Center(
                             child: Text(
-                              lens.label,
-                              style: TextStyle(
-                                fontFamily: 'Unbounded',
-                                fontSize: 11.5,
+                              '${widget.repository.todayPhotoCount} ảnh',
+                              style: const TextStyle(
+                                fontSize: 12,
                                 fontWeight: FontWeight.w600,
-                                color: active
-                                    ? DuvansiColors.royalBlue
-                                    : Colors.white70,
+                                color: Colors.white70,
                               ),
                             ),
                           ),
-                        );
-                      }),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _activeLens.description,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Colors.white60,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3,
-                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-                      activeTrackColor: DuvansiColors.litCyan,
-                      inactiveTrackColor: Colors.white24,
-                      thumbColor: Colors.white,
-                    ),
-                    child: Slider(
-                      min: -2.0,
-                      max: 2.0,
-                      value: _evBias,
-                      onChanged: (v) => setState(() => _evBias = v),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  // Shutter row (strictly NO gallery import button!)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      Container(
-                        width: 68,
-                        alignment: Alignment.center,
-                        child: Text(
-                          '${widget.repository.todayPhotoCount} hôm nay',
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white60,
-                          ),
                         ),
-                      ),
-                      BouncyPress(
-                        scaleDown: 0.88,
-                        onTap: _onShutter,
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          width: 82,
-                          height: 82,
-                          padding: const EdgeInsets.all(5),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.9),
-                              width: 4,
-                            ),
-                          ),
-                          child: Container(
+                        BouncyPress(
+                          scaleDown: 0.88,
+                          onTap: _onShutter,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            width: 80,
+                            height: 80,
+                            padding: const EdgeInsets.all(5),
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              gradient: _capturing
-                                  ? DuvansiColors.heroGradient()
-                                  : const LinearGradient(
-                                      colors: [Colors.white, Color(0xFFE8EDFF)],
-                                    ),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.92),
+                                width: 4,
+                              ),
+                            ),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: _capturing
+                                    ? DuvansiColors.heroGradient()
+                                    : const LinearGradient(
+                                        colors: [Colors.white, Color(0xFFE8EDFF)],
+                                      ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      Container(
-                        width: 68,
-                        alignment: Alignment.center,
-                        child: Text(
-                          widget.repository.settings.storageMode ==
-                                  StorageMode.vaultAndAlbum
-                              ? 'Album 2027'
-                              : 'Vault',
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: DuvansiColors.litCyan,
+                        SizedBox(
+                          width: 64,
+                          child: Center(
+                            child: BouncyPress(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                DuvansiNativeBridge.switchFacing();
+                              },
+                              child: Container(
+                                width: 46,
+                                height: 46,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.14),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.flip_camera_ios_rounded,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -833,9 +800,7 @@ class _TopPill extends StatelessWidget {
         duration: const Duration(milliseconds: 220),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: active
-              ? DuvansiColors.electricBlue
-              : Colors.white.withValues(alpha: 0.12),
+          color: active ? DuvansiColors.electricBlue : Colors.white.withValues(alpha: 0.12),
           borderRadius: BorderRadius.circular(DuvansiRadii.pill),
         ),
         child: Text(

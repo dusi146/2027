@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/journal_models.dart';
 import '../services/journal_repository.dart';
+import '../services/native_bridge.dart';
 import '../theme/duvansi_theme.dart';
 import '../widgets/motion.dart';
 import '../widgets/photo_art.dart';
@@ -9,91 +10,191 @@ import 'camera_screen.dart';
 import 'day_detail_screen.dart';
 import 'recap_screen.dart';
 
+/// Wraps any element so it flies smoothly left or right when opening Camera.
+class _SplitFly extends StatelessWidget {
+  const _SplitFly({
+    super.key,
+    required this.animation,
+    required this.direction,
+    required this.child,
+  });
+
+  final Animation<double> animation;
+  final double direction; // -1 = left, +1 = right
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, child) {
+        final t = DuvansiMotion.reveal.transform(animation.value);
+        final dx = direction * t * 180;
+        return Transform.translate(
+          offset: Offset(dx, 0),
+          child: Opacity(
+            opacity: (1.0 - t * 1.15).clamp(0.0, 1.0),
+            child: child,
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+}
+
 class HomeShell extends StatefulWidget {
   const HomeShell({
     super.key,
     required this.repository,
     required this.onReplayIntro,
+    required this.headerSignatureSlot,
   });
 
   final JournalRepository repository;
   final VoidCallback onReplayIntro;
+  final Widget headerSignatureSlot;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell>
+    with SingleTickerProviderStateMixin {
   int _tab = 0;
+  int _prevTab = 0;
+  bool _cameraMounted = false;
+
+  late final AnimationController _cameraCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 520),
+    reverseDuration: const Duration(milliseconds: 420),
+  )..addStatusListener((status) {
+      if (status == AnimationStatus.dismissed && mounted) {
+        setState(() => _cameraMounted = false);
+      }
+    });
+
+  @override
+  void dispose() {
+    _cameraCtrl.dispose();
+    super.dispose();
+  }
 
   void _openCamera() {
     HapticFeedback.mediumImpact();
-    Navigator.push(
-      context,
-      CircularRevealRoute<bool>(
-        centerAlignment: const Alignment(0, 0.85),
-        page: CameraScreen(repository: widget.repository),
-      ),
-    );
+    setState(() => _cameraMounted = true);
+    _cameraCtrl.forward();
+  }
+
+  void _closeCamera() {
+    HapticFeedback.selectionClick();
+    _cameraCtrl.reverse();
+  }
+
+  void _switchTab(int next) {
+    if (next == _tab) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _prevTab = _tab;
+      _tab = next;
+    });
+    if (next == 3) {
+      widget.repository.refreshPermissions();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dir = _tab >= _prevTab ? 1.0 : -1.0;
+
     return ListenableBuilder(
       listenable: widget.repository,
       builder: (context, _) {
-        final vibe = DuvansiVibe.byId(widget.repository.profile?.vibeId ?? 'ocean');
+        final vibe = DuvansiVibe.byId(widget.repository.profile.vibeId);
+
         return Scaffold(
           body: Stack(
             children: [
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 340),
-                switchInCurve: DuvansiMotion.springOut,
-                switchOutCurve: Curves.easeIn,
-                transitionBuilder: (child, anim) => FadeTransition(
-                  opacity: anim,
-                  child: SlideTransition(
-                    position: Tween<Offset>(
-                      begin: const Offset(0, 0.03),
-                      end: Offset.zero,
-                    ).animate(anim),
+              // Directional fly tab container + split-curtain reaction on camera open
+              AnimatedBuilder(
+                animation: _cameraCtrl,
+                builder: (context, child) {
+                  final p = DuvansiMotion.reveal.transform(_cameraCtrl.value);
+                  return Transform.scale(
+                    scale: 1.0 - p * 0.06,
                     child: child,
-                  ),
-                ),
-                child: switch (_tab) {
-                  0 => _HomeTab(
-                      key: const ValueKey('tab_home'),
-                      repository: widget.repository,
-                      vibe: vibe,
-                      onOpenCamera: _openCamera,
-                      onReplayIntro: widget.onReplayIntro,
-                      onGoCalendar: () => setState(() => _tab = 1),
-                      onGoRecap: () => setState(() => _tab = 2),
-                    ),
-                  1 => _CalendarTab(
-                      key: const ValueKey('tab_cal'),
-                      repository: widget.repository,
-                      vibe: vibe,
-                    ),
-                  2 => RecapScreen(
-                      key: const ValueKey('tab_recap'),
-                      repository: widget.repository,
-                    ),
-                  _ => _ProfileTab(
-                      key: const ValueKey('tab_profile'),
-                      repository: widget.repository,
-                      vibe: vibe,
-                      onReplayIntro: widget.onReplayIntro,
-                    ),
+                  );
                 },
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 380),
+                  switchInCurve: DuvansiMotion.springOut,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, anim) {
+                    final incoming = child.key == ValueKey('tab_$_tab');
+                    final slideBegin = incoming ? Offset(dir * 0.28, 0) : Offset(-dir * 0.28, 0);
+                    return FadeTransition(
+                      opacity: anim,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: slideBegin,
+                          end: Offset.zero,
+                        ).animate(anim),
+                        child: child,
+                      ),
+                    );
+                  },
+                  child: switch (_tab) {
+                    0 => _HomeTab(
+                        key: const ValueKey('tab_0'),
+                        repository: widget.repository,
+                        vibe: vibe,
+                        cameraAnim: _cameraCtrl,
+                        headerSignatureSlot: widget.headerSignatureSlot,
+                        onOpenCamera: _openCamera,
+                        onReplayIntro: widget.onReplayIntro,
+                        onGoCalendar: () => _switchTab(1),
+                        onGoRecap: () => _switchTab(2),
+                      ),
+                    1 => _SplitFly(
+                        key: const ValueKey('tab_1'),
+                        animation: _cameraCtrl,
+                        direction: -1,
+                        child: _CalendarTab(repository: widget.repository, vibe: vibe),
+                      ),
+                    2 => _SplitFly(
+                        key: const ValueKey('tab_2'),
+                        animation: _cameraCtrl,
+                        direction: 1,
+                        child: RecapScreen(repository: widget.repository),
+                      ),
+                    _ => _SplitFly(
+                        key: const ValueKey('tab_3'),
+                        animation: _cameraCtrl,
+                        direction: 1,
+                        child: _ProfileTab(
+                          repository: widget.repository,
+                          vibe: vibe,
+                          onReplayIntro: widget.onReplayIntro,
+                        ),
+                      ),
+                  },
+                ),
               ),
 
-              // Floating super-rounded pill bottom navigation bar
-              Positioned(
-                left: 18,
-                right: 18,
-                bottom: MediaQuery.paddingOf(context).bottom + 14,
+              // Floating super-rounded pill bottom navigation bar (slides down on camera open)
+              AnimatedBuilder(
+                animation: _cameraCtrl,
+                builder: (context, child) {
+                  final p = DuvansiMotion.reveal.transform(_cameraCtrl.value);
+                  return Positioned(
+                    left: 18,
+                    right: 18,
+                    bottom: MediaQuery.paddingOf(context).bottom + 14 - p * 120,
+                    child: Opacity(opacity: (1.0 - p * 1.4).clamp(0.0, 1.0), child: child),
+                  );
+                },
                 child: Container(
                   height: 68,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -117,22 +218,21 @@ class _HomeShellState extends State<HomeShell> {
                         label: 'Hôm nay',
                         active: _tab == 0,
                         vibe: vibe,
-                        onTap: () => setState(() => _tab = 0),
+                        onTap: () => _switchTab(0),
                       ),
                       _NavPillItem(
                         icon: Icons.calendar_month_rounded,
                         label: 'Lịch',
                         active: _tab == 1,
                         vibe: vibe,
-                        onTap: () => setState(() => _tab = 1),
+                        onTap: () => _switchTab(1),
                       ),
-                      // Center signature capture button
                       BouncyPress(
                         scaleDown: 0.88,
                         onTap: _openCamera,
                         child: Container(
-                          width: 50,
-                          height: 50,
+                          width: 52,
+                          height: 52,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             gradient: LinearGradient(
@@ -148,11 +248,7 @@ class _HomeShellState extends State<HomeShell> {
                               ),
                             ],
                           ),
-                          child: const Icon(
-                            Icons.camera_alt_rounded,
-                            color: Colors.white,
-                            size: 22,
-                          ),
+                          child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 22),
                         ),
                       ),
                       _NavPillItem(
@@ -160,19 +256,28 @@ class _HomeShellState extends State<HomeShell> {
                         label: 'Recap',
                         active: _tab == 2,
                         vibe: vibe,
-                        onTap: () => setState(() => _tab = 2),
+                        onTap: () => _switchTab(2),
                       ),
                       _NavPillItem(
                         icon: Icons.person_rounded,
                         label: 'Tôi',
                         active: _tab == 3,
                         vibe: vibe,
-                        onTap: () => setState(() => _tab = 3),
+                        badge: widget.repository.hasMissingPermissions,
+                        onTap: () => _switchTab(3),
                       ),
                     ],
                   ),
                 ),
               ),
+
+              // Embedded live CameraX overlay (unfolds smoothly from center!)
+              if (_cameraMounted)
+                CameraOverlay(
+                  repository: widget.repository,
+                  progress: _cameraCtrl,
+                  onClose: _closeCamera,
+                ),
             ],
           ),
         );
@@ -188,6 +293,7 @@ class _NavPillItem extends StatelessWidget {
     required this.active,
     required this.vibe,
     required this.onTap,
+    this.badge = false,
   });
 
   final IconData icon;
@@ -195,6 +301,7 @@ class _NavPillItem extends StatelessWidget {
   final bool active;
   final DuvansiVibe vibe;
   final VoidCallback onTap;
+  final bool badge;
 
   @override
   Widget build(BuildContext context) {
@@ -206,20 +313,36 @@ class _NavPillItem extends StatelessWidget {
         curve: DuvansiMotion.springOut,
         padding: EdgeInsets.symmetric(horizontal: active ? 13 : 10, vertical: 8),
         decoration: BoxDecoration(
-          color: active
-              ? vibe.primary.withValues(alpha: isDark ? 0.24 : 0.14)
-              : Colors.transparent,
+          color: active ? vibe.primary.withValues(alpha: isDark ? 0.24 : 0.14) : Colors.transparent,
           borderRadius: BorderRadius.circular(DuvansiRadii.pill),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              icon,
-              size: 21,
-              color: active
-                  ? vibe.primary
-                  : (isDark ? Colors.white54 : DuvansiColors.textMutedLight),
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Icon(
+                  icon,
+                  size: 21,
+                  color: active
+                      ? vibe.primary
+                      : (isDark ? Colors.white54 : DuvansiColors.textMutedLight),
+                ),
+                if (badge)
+                  Positioned(
+                    right: -2,
+                    top: -2,
+                    child: Container(
+                      width: 7,
+                      height: 7,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: DuvansiColors.coral,
+                      ),
+                    ),
+                  ),
+              ],
             ),
             AnimatedSize(
               duration: const Duration(milliseconds: 260),
@@ -250,6 +373,8 @@ class _HomeTab extends StatelessWidget {
     super.key,
     required this.repository,
     required this.vibe,
+    required this.cameraAnim,
+    required this.headerSignatureSlot,
     required this.onOpenCamera,
     required this.onReplayIntro,
     required this.onGoCalendar,
@@ -258,6 +383,8 @@ class _HomeTab extends StatelessWidget {
 
   final JournalRepository repository;
   final DuvansiVibe vibe;
+  final Animation<double> cameraAnim;
+  final Widget headerSignatureSlot;
   final VoidCallback onOpenCamera;
   final VoidCallback onReplayIntro;
   final VoidCallback onGoCalendar;
@@ -265,9 +392,8 @@ class _HomeTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final profile = repository.profile;
-    final name = profile?.displayName ?? 'bạn';
-    final handle = profile?.handle ?? 'duvansi';
+    final name = repository.profile.displayName;
+    final handle = repository.profile.handle;
     final recent = repository.activePhotos;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final todayDone = repository.hasCapturedToday;
@@ -275,96 +401,105 @@ class _HomeTab extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.only(bottom: 120),
       children: [
-        // Curved animated header matching intro HTML
-        AnimatedGlowHeader(
-          primary: vibe.primary,
-          secondary: vibe.secondary,
-          bottomRadius: 34,
-          child: SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(22, 16, 22, 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      BouncyPress(
-                        onTap: onReplayIntro,
-                        child: const DuvansiWordmark(fontSize: 20),
-                      ),
-                      const Spacer(),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.18),
-                          borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+        // Curved animated header — signature flies smoothly into left slot!
+        _SplitFly(
+          animation: cameraAnim,
+          direction: -1,
+          child: AnimatedGlowHeader(
+            primary: vibe.primary,
+            secondary: vibe.secondary,
+            bottomRadius: 34,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 20, 22),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        GestureDetector(
+                          onTap: onReplayIntro,
+                          child: SizedBox(
+                            width: 150,
+                            height: 62,
+                            child: headerSignatureSlot,
+                          ),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: const BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: DuvansiColors.litCyan,
+                        const Spacer(),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: DuvansiColors.litCyan,
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              '${repository.currentStreak} ngày',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white,
+                              const SizedBox(width: 6),
+                              Text(
+                                '${repository.currentStreak} ngày',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: Image.asset(
-                          'assets/images/duvansi_logo.png',
-                          width: 36,
-                          height: 36,
-                          fit: BoxFit.cover,
+                        const SizedBox(width: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(14),
+                          child: Image.asset(
+                            'assets/images/duvansi_logo.png',
+                            width: 36,
+                            height: 36,
+                            fit: BoxFit.cover,
+                          ),
                         ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Chào $name',
+                      style: const TextStyle(
+                        fontFamily: 'Unbounded',
+                        fontSize: 23,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  Text(
-                    'Chào $name',
-                    style: const TextStyle(
-                      fontFamily: 'Unbounded',
-                      fontSize: 24,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '@$handle · ${repository.deviceProfile.displayName}',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: Colors.white.withValues(alpha: 0.8),
+                    const SizedBox(height: 3),
+                    Text(
+                      '@$handle',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.white.withValues(alpha: 0.8),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
         ),
 
-        // Hero capture card
+        // Hero capture card (clean copy, flies right on camera open!)
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-          child: StaggeredEntrance(
-            index: 0,
+          child: _SplitFly(
+            animation: cameraAnim,
+            direction: 1,
             child: BouncyPress(
               onTap: onOpenCamera,
               child: ShimmerSweep(
@@ -392,10 +527,7 @@ class _HomeTab extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 4,
-                              ),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                               decoration: BoxDecoration(
                                 color: Colors.white.withValues(alpha: 0.22),
                                 borderRadius: BorderRadius.circular(999),
@@ -403,7 +535,7 @@ class _HomeTab extends StatelessWidget {
                               child: Text(
                                 todayDone
                                     ? '${repository.todayPhotoCount} ảnh hôm nay'
-                                    : 'Chưa chụp hôm nay',
+                                    : 'Hôm nay',
                                 style: const TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
@@ -422,14 +554,6 @@ class _HomeTab extends StatelessWidget {
                                 height: 1.25,
                               ),
                             ),
-                            const SizedBox(height: 6),
-                            Text(
-                              'Không lưu lẫn thư viện · Không chụp bù',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: Colors.white.withValues(alpha: 0.85),
-                              ),
-                            ),
                           ],
                         ),
                       ),
@@ -441,11 +565,7 @@ class _HomeTab extends StatelessWidget {
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(22),
                         ),
-                        child: Icon(
-                          Icons.camera_alt_rounded,
-                          color: vibe.primary,
-                          size: 28,
-                        ),
+                        child: Icon(Icons.camera_alt_rounded, color: vibe.primary, size: 28),
                       ),
                     ],
                   ),
@@ -455,14 +575,15 @@ class _HomeTab extends StatelessWidget {
           ),
         ),
 
-        // Quick twin action tiles
+        // Quick twin action tiles (left flies left, right flies right!)
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-          child: StaggeredEntrance(
-            index: 1,
-            child: Row(
-              children: [
-                Expanded(
+          child: Row(
+            children: [
+              Expanded(
+                child: _SplitFly(
+                  animation: cameraAnim,
+                  direction: -1,
                   child: BouncyPress(
                     onTap: onGoCalendar,
                     child: Container(
@@ -490,8 +611,12 @@ class _HomeTab extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _SplitFly(
+                  animation: cameraAnim,
+                  direction: 1,
                   child: BouncyPress(
                     onTap: onGoRecap,
                     child: Container(
@@ -519,47 +644,55 @@ class _HomeTab extends StatelessWidget {
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
 
-        // Recent moments list
+        // Recent moments
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 24, 20, 10),
-          child: Row(
-            children: [
-              Text('Gần đây', style: Theme.of(context).textTheme.titleLarge),
-              const Spacer(),
-              Text(
-                repository.pendingSyncCount == 0
-                    ? 'Drive đã đồng bộ'
-                    : '${repository.pendingSyncCount} chờ sync',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: repository.pendingSyncCount == 0
-                      ? DuvansiColors.mint
-                      : DuvansiColors.amber,
+          child: _SplitFly(
+            animation: cameraAnim,
+            direction: -1,
+            child: Row(
+              children: [
+                Text('Gần đây', style: Theme.of(context).textTheme.titleLarge),
+                const Spacer(),
+                Text(
+                  repository.pendingSyncCount == 0
+                      ? 'Đã đồng bộ'
+                      : '${repository.pendingSyncCount} chờ đồng bộ',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: repository.pendingSyncCount == 0
+                        ? DuvansiColors.mint
+                        : DuvansiColors.amber,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
 
         if (recent.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-            child: Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: isDark ? DuvansiColors.cardDark : DuvansiColors.cardLight,
-                borderRadius: BorderRadius.circular(DuvansiRadii.lg),
-              ),
-              child: Text(
-                'Chưa có ảnh nào. Chụp tấm đầu tiên hôm nay nhé.',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyMedium,
+            child: _SplitFly(
+              animation: cameraAnim,
+              direction: 1,
+              child: Container(
+                padding: const EdgeInsets.all(26),
+                decoration: BoxDecoration(
+                  color: isDark ? DuvansiColors.cardDark : DuvansiColors.cardLight,
+                  borderRadius: BorderRadius.circular(DuvansiRadii.lg),
+                ),
+                child: Text(
+                  'Chưa có ảnh nào. Chạm nút chụp ở giữa nhé.',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
               ),
             ),
           )
@@ -569,8 +702,9 @@ class _HomeTab extends StatelessWidget {
             final dt = p.capturedAtUtc.toLocal();
             return Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-              child: StaggeredEntrance(
-                index: i + 2,
+              child: _SplitFly(
+                animation: cameraAnim,
+                direction: i.isEven ? -1 : 1,
                 child: BouncyPress(
                   onTap: () => Navigator.push(
                     context,
@@ -636,11 +770,27 @@ class _HomeTab extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: Theme.of(context).textTheme.bodyLarge,
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                '${p.deviceModel} · ${p.focalLengthMm}mm',
-                                style: Theme.of(context).textTheme.labelSmall,
-                              ),
+                              if (p.locationLabel != null) ...[
+                                const SizedBox(height: 4),
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.location_on_rounded,
+                                      size: 12,
+                                      color: DuvansiColors.electricBlue,
+                                    ),
+                                    const SizedBox(width: 3),
+                                    Expanded(
+                                      child: Text(
+                                        p.locationLabel!,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context).textTheme.labelSmall,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -657,11 +807,7 @@ class _HomeTab extends StatelessWidget {
 }
 
 class _CalendarTab extends StatefulWidget {
-  const _CalendarTab({
-    super.key,
-    required this.repository,
-    required this.vibe,
-  });
+  const _CalendarTab({required this.repository, required this.vibe});
 
   final JournalRepository repository;
   final DuvansiVibe vibe;
@@ -671,7 +817,7 @@ class _CalendarTab extends StatefulWidget {
 }
 
 class _CalendarTabState extends State<_CalendarTab> {
-  int _viewMode = 0; // 0 calendar, 1 timeline
+  int _viewMode = 0;
   late DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
 
   void _shiftMonth(int delta) {
@@ -683,7 +829,7 @@ class _CalendarTabState extends State<_CalendarTab> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
-    final firstWeekday = DateTime(_month.year, _month.month, 1).weekday; // 1 Mon..7 Sun
+    final firstWeekday = DateTime(_month.year, _month.month, 1).weekday;
     final leadingEmpty = firstWeekday - 1;
     final timeline = widget.repository.activePhotos;
 
@@ -720,9 +866,7 @@ class _CalendarTabState extends State<_CalendarTab> {
           SlidingPillSwitch(
             labels: const ['Lịch tháng', 'Dòng thời gian'],
             selectedIndex: _viewMode,
-            activeGradient: LinearGradient(
-              colors: [widget.vibe.primary, widget.vibe.secondary],
-            ),
+            activeGradient: LinearGradient(colors: [widget.vibe.primary, widget.vibe.secondary]),
             onChanged: (i) => setState(() => _viewMode = i),
           ),
           const SizedBox(height: 18),
@@ -743,10 +887,7 @@ class _CalendarTabState extends State<_CalendarTab> {
                               .map(
                                 (w) => Expanded(
                                   child: Center(
-                                    child: Text(
-                                      w,
-                                      style: Theme.of(context).textTheme.labelSmall,
-                                    ),
+                                    child: Text(w, style: Theme.of(context).textTheme.labelSmall),
                                   ),
                                 ),
                               )
@@ -812,9 +953,7 @@ class _CalendarTabState extends State<_CalendarTab> {
                                           fontWeight: FontWeight.w700,
                                           color: cover != null
                                               ? Colors.white
-                                              : (isToday
-                                                  ? widget.vibe.primary
-                                                  : null),
+                                              : (isToday ? widget.vibe.primary : null),
                                         ),
                                       ),
                                     ),
@@ -869,9 +1008,7 @@ class _CalendarTabState extends State<_CalendarTab> {
                           ),
                           child: Container(
                             decoration: BoxDecoration(
-                              color: isDark
-                                  ? DuvansiColors.cardDark
-                                  : DuvansiColors.cardLight,
+                              color: isDark ? DuvansiColors.cardDark : DuvansiColors.cardLight,
                               borderRadius: BorderRadius.circular(DuvansiRadii.lg),
                             ),
                             child: Column(
@@ -891,7 +1028,9 @@ class _CalendarTabState extends State<_CalendarTab> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        '${dt.day}/${dt.month}/${dt.year} · ${p.mood.label}',
+                                        p.locationLabel != null
+                                            ? '${dt.day}/${dt.month}/${dt.year} · ${p.locationLabel}'
+                                            : '${dt.day}/${dt.month}/${dt.year} · ${p.mood.label}',
                                         style: Theme.of(context).textTheme.labelSmall,
                                       ),
                                       const SizedBox(height: 6),
@@ -937,7 +1076,6 @@ class _RoundIconBtn extends StatelessWidget {
 
 class _ProfileTab extends StatelessWidget {
   const _ProfileTab({
-    super.key,
     required this.repository,
     required this.vibe,
     required this.onReplayIntro,
@@ -948,9 +1086,9 @@ class _ProfileTab extends StatelessWidget {
   final VoidCallback onReplayIntro;
 
   void _editProfile(BuildContext context) {
-    final nameCtrl = TextEditingController(text: repository.profile?.displayName ?? '');
-    final handleCtrl = TextEditingController(text: repository.profile?.handle ?? '');
-    var selectedVibe = repository.profile?.vibeId ?? 'ocean';
+    final nameCtrl = TextEditingController(text: repository.profile.displayName);
+    final handleCtrl = TextEditingController(text: repository.profile.handle);
+    var selectedVibe = repository.profile.vibeId;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -970,7 +1108,7 @@ class _ProfileTab extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('Hồ sơ của bạn', style: Theme.of(ctx).textTheme.titleLarge),
+                  Text('Hồ sơ', style: Theme.of(ctx).textTheme.titleLarge),
                   const SizedBox(height: 14),
                   TextField(
                     controller: nameCtrl,
@@ -1018,7 +1156,6 @@ class _ProfileTab extends StatelessWidget {
                   const SizedBox(height: 18),
                   BouncyPress(
                     onTap: () async {
-                      if (nameCtrl.text.trim().isEmpty) return;
                       await repository.saveProfile(
                         displayName: nameCtrl.text,
                         handle: handleCtrl.text,
@@ -1039,11 +1176,8 @@ class _ProfileTab extends StatelessWidget {
                       ),
                       child: const Center(
                         child: Text(
-                          'Lưu thay đổi',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                          ),
+                          'Lưu',
+                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
                         ),
                       ),
                     ),
@@ -1057,20 +1191,123 @@ class _ProfileTab extends StatelessWidget {
     );
   }
 
-  Future<void> _pickTime(BuildContext context, bool first) async {
-    final s = repository.settings;
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay(
-        hour: first ? s.reminder1Hour : s.reminder2Hour,
-        minute: first ? s.reminder1Minute : s.reminder2Minute,
-      ),
+  void _openAddReminder(BuildContext context, {ReminderRule? existing}) {
+    final msgCtrl = TextEditingController(
+      text: existing?.message ?? 'Lưu 1 khoảnh khắc hôm nay nhé.',
     );
-    if (picked == null) return;
-    await repository.updateSettings(
-      first
-          ? s.copyWith(reminder1Hour: picked.hour, reminder1Minute: picked.minute)
-          : s.copyWith(reminder2Hour: picked.hour, reminder2Minute: picked.minute),
+    var hour = existing?.hour ?? 21;
+    var minute = existing?.minute ?? 0;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final isDark = Theme.of(ctx).brightness == Brightness.dark;
+          final timeStr =
+              '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+          return Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(22, 16, 22, 26),
+              decoration: BoxDecoration(
+                color: isDark ? DuvansiColors.cardDark : DuvansiColors.cardLight,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    existing == null ? 'Thêm nhắc nhở' : 'Sửa nhắc nhở',
+                    style: Theme.of(ctx).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 14),
+                  BouncyPress(
+                    onTap: () async {
+                      final picked = await showTimePicker(
+                        context: ctx,
+                        initialTime: TimeOfDay(hour: hour, minute: minute),
+                      );
+                      if (picked != null) {
+                        setSheet(() {
+                          hour = picked.hour;
+                          minute = picked.minute;
+                        });
+                      }
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? DuvansiColors.cardMutedDark
+                            : DuvansiColors.cardMutedLight,
+                        borderRadius: BorderRadius.circular(DuvansiRadii.md),
+                      ),
+                      child: Row(
+                        children: [
+                          const Text('Giờ nhắc', style: TextStyle(fontWeight: FontWeight.w600)),
+                          const Spacer(),
+                          Text(
+                            timeStr,
+                            style: TextStyle(
+                              fontFamily: 'Unbounded',
+                              fontSize: 18,
+                              color: vibe.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: msgCtrl,
+                    decoration: const InputDecoration(hintText: 'Lời nhắc tùy chỉnh'),
+                  ),
+                  const SizedBox(height: 18),
+                  BouncyPress(
+                    onTap: () async {
+                      final msg = msgCtrl.text.trim().isEmpty
+                          ? 'Lưu khoảnh khắc hôm nay nhé.'
+                          : msgCtrl.text.trim();
+                      if (existing == null) {
+                        await repository.addReminder(
+                          ReminderRule(
+                            id: 'rem_${DateTime.now().millisecondsSinceEpoch}',
+                            hour: hour,
+                            minute: minute,
+                            message: msg,
+                          ),
+                        );
+                      } else {
+                        await repository.updateReminder(
+                          existing.copyWith(hour: hour, minute: minute, message: msg),
+                        );
+                      }
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+                    child: Container(
+                      height: 50,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(colors: [vibe.primary, vibe.secondary]),
+                        borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+                      ),
+                      child: const Center(
+                        child: Text(
+                          'Lưu nhắc nhở',
+                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -1078,321 +1315,116 @@ class _ProfileTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final s = repository.settings;
-    final dev = repository.deviceProfile;
-    String fmt(int h, int m) =>
-        '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
+    final perms = repository.permissions;
 
     return SafeArea(
       bottom: false,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(20, 18, 20, 120),
         children: [
-          StaggeredEntrance(
-            index: 0,
-            child: BouncyPress(
-              onTap: () => _editProfile(context),
-              child: Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [vibe.primary, vibe.secondary],
+          // Profile card
+          BouncyPress(
+            onTap: () => _editProfile(context),
+            child: Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(colors: [vibe.primary, vibe.secondary]),
+                borderRadius: BorderRadius.circular(DuvansiRadii.xl),
+              ),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: Image.asset(
+                      'assets/images/duvansi_logo.png',
+                      width: 60,
+                      height: 60,
+                      fit: BoxFit.cover,
+                    ),
                   ),
-                  borderRadius: BorderRadius.circular(DuvansiRadii.xl),
-                ),
-                child: Row(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(20),
-                      child: Image.asset(
-                        'assets/images/duvansi_logo.png',
-                        width: 62,
-                        height: 62,
-                        fit: BoxFit.cover,
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            repository.profile?.displayName ?? 'DUVANSI',
-                            style: const TextStyle(
-                              fontFamily: 'Unbounded',
-                              fontSize: 18,
-                              color: Colors.white,
-                            ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          repository.profile.displayName,
+                          style: const TextStyle(
+                            fontFamily: 'Unbounded',
+                            fontSize: 18,
+                            color: Colors.white,
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '@${repository.profile?.handle ?? "duvansi"} · Chạm để sửa',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: Colors.white.withValues(alpha: 0.85),
-                            ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '@${repository.profile.handle} · Chạm để sửa',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: Colors.white.withValues(alpha: 0.85),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
           const SizedBox(height: 16),
 
-          // Device optimization card
-          StaggeredEntrance(
-            index: 1,
-            child: _SettingCard(
-              isDark: isDark,
-              title: 'Hồ sơ tối ưu camera',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(dev.displayName, style: Theme.of(context).textTheme.titleMedium),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: (dev.isTargetFlagship
-                                  ? DuvansiColors.mint
-                                  : DuvansiColors.electricBlue)
-                              .withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          dev.isTargetFlagship ? 'Tối ưu chuẩn' : 'Auto Fallback',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: dev.isTargetFlagship
-                                ? DuvansiColors.mint
-                                : DuvansiColors.electricBlue,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(dev.tuningSummary, style: Theme.of(context).textTheme.bodyMedium),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // Storage mode
-          StaggeredEntrance(
-            index: 2,
-            child: _SettingCard(
-              isDark: isDark,
-              title: 'Lưu trữ ảnh (${formatBytes(repository.totalSizeBytes)})',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SlidingPillSwitch(
-                    height: 44,
-                    labels: const ['Vault riêng', '+ Album 2027'],
-                    selectedIndex: s.storageMode == StorageMode.vaultAndAlbum ? 1 : 0,
-                    activeGradient: LinearGradient(colors: [vibe.primary, vibe.secondary]),
-                    onChanged: (i) => repository.updateSettings(
-                      s.copyWith(
-                        storageMode: i == 1
-                            ? StorageMode.vaultAndAlbum
-                            : StorageMode.privateVault,
-                      ),
-                    ),
-                  ),
+          // Permissions hub (shows any skipped permissions clearly!)
+          _SettingCard(
+            isDark: isDark,
+            title: 'Quyền truy cập',
+            child: Column(
+              children: [
+                _PermRow(
+                  label: 'Camera',
+                  granted: perms['camera'] ?? false,
+                  onTap: () => repository.requestSinglePermission('camera'),
+                ),
+                _PermRow(
+                  label: 'Vị trí',
+                  granted: perms['location'] ?? false,
+                  onTap: () => repository.requestSinglePermission('location'),
+                ),
+                _PermRow(
+                  label: 'Thông báo',
+                  granted: perms['notifications'] ?? false,
+                  onTap: () => repository.requestSinglePermission('notifications'),
+                ),
+                if (repository.hasMissingPermissions) ...[
                   const SizedBox(height: 10),
-                  Text(
-                    s.storageMode == StorageMode.vaultAndAlbum
-                        ? 'Lưu vào Vault app và tự tạo thêm bản sao ở album riêng 2027. Trên iPhone, ảnh vẫn hiện ở mục Gần đây (Recents).'
-                        : 'Ảnh chỉ nằm trong hộp kín của app, không làm lẫn thư viện ảnh cá nhân.',
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // Google Drive sync
-          StaggeredEntrance(
-            index: 3,
-            child: _SettingCard(
-              isDark: isDark,
-              title: 'Đồng bộ Google Drive',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          s.driveConnected
-                              ? 'Thư mục 2027_Backup/'
-                              : 'Chưa liên kết Google Drive',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ),
-                      Text(
-                        '${repository.pendingSyncCount} chờ',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: repository.pendingSyncCount == 0
-                              ? DuvansiColors.mint
-                              : DuvansiColors.amber,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      const Text('Chỉ đồng bộ qua Wi-Fi'),
-                      const Spacer(),
-                      Switch.adaptive(
-                        value: s.wifiOnlySync,
-                        activeTrackColor: vibe.primary,
-                        onChanged: (v) =>
-                            repository.updateSettings(s.copyWith(wifiOnlySync: v)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  BouncyPress(
-                    onTap: repository.syncing
-                        ? null
-                        : () async {
-                            if (!s.driveConnected) {
-                              await repository.updateSettings(
-                                s.copyWith(
-                                  driveConnected: true,
-                                  driveEmail: '${repository.profile?.handle ?? "user"}@gmail.com',
-                                ),
-                              );
-                            }
-                            final synced = await repository.triggerDriveSync();
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    synced > 0
-                                        ? 'Đã đồng bộ $synced ảnh lên 2027_Backup/'
-                                        : 'Mọi ảnh đã đồng bộ sẵn sàng',
-                                  ),
-                                ),
-                              );
-                            }
-                          },
-                    child: Container(
-                      height: 46,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(colors: [vibe.primary, vibe.secondary]),
-                        borderRadius: BorderRadius.circular(DuvansiRadii.pill),
-                      ),
-                      child: Center(
-                        child: repository.syncing
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : Text(
-                                s.driveConnected
-                                    ? 'Đồng bộ ngay'
-                                    : 'Liên kết & đồng bộ Drive',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // Smart daily reminders
-          StaggeredEntrance(
-            index: 4,
-            child: _SettingCard(
-              isDark: isDark,
-              title: 'Nhắc nhở hằng ngày',
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => _pickTime(context, true),
-                          child: Text('Lần 1 · ${fmt(s.reminder1Hour, s.reminder1Minute)}'),
-                        ),
-                      ),
-                      Switch.adaptive(
-                        value: s.reminder1Enabled,
-                        activeTrackColor: vibe.primary,
-                        onChanged: (v) =>
-                            repository.updateSettings(s.copyWith(reminder1Enabled: v)),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => _pickTime(context, false),
-                          child: Text('Lần 2 · ${fmt(s.reminder2Hour, s.reminder2Minute)}'),
-                        ),
-                      ),
-                      Switch.adaptive(
-                        value: s.reminder2Enabled,
-                        activeTrackColor: vibe.primary,
-                        onChanged: (v) =>
-                            repository.updateSettings(s.copyWith(reminder2Enabled: v)),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // Appearance & Intro replay
-          StaggeredEntrance(
-            index: 5,
-            child: _SettingCard(
-              isDark: isDark,
-              title: 'Giao diện & hiệu ứng',
-              child: Column(
-                children: [
-                  SlidingPillSwitch(
-                    height: 42,
-                    labels: const ['Tự động', 'Sáng', 'Tối'],
-                    selectedIndex: s.themeModeIndex,
-                    activeGradient: LinearGradient(colors: [vibe.primary, vibe.secondary]),
-                    onChanged: (i) =>
-                        repository.updateSettings(s.copyWith(themeModeIndex: i)),
-                  ),
-                  const SizedBox(height: 12),
                   Row(
                     children: [
                       Expanded(
                         child: BouncyPress(
-                          onTap: onReplayIntro,
+                          onTap: () => repository.requestAllPermissionsOnce(),
                           child: Container(
-                            height: 44,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(colors: [vibe.primary, vibe.secondary]),
+                              borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+                            ),
+                            child: const Center(
+                              child: Text(
+                                'Cấp tất cả',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: BouncyPress(
+                          onTap: () => DuvansiNativeBridge.openAppSettings(),
+                          child: Container(
+                            height: 40,
                             decoration: BoxDecoration(
                               color: isDark
                                   ? DuvansiColors.cardMutedDark
@@ -1401,37 +1433,8 @@ class _ProfileTab extends StatelessWidget {
                             ),
                             child: const Center(
                               child: Text(
-                                'Xem lại Intro',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: BouncyPress(
-                          onTap: () async {
-                            await repository.clearSampleData();
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Đã dọn dữ liệu mẫu')),
-                              );
-                            }
-                          },
-                          child: Container(
-                            height: 44,
-                            decoration: BoxDecoration(
-                              color: DuvansiColors.coral.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(DuvansiRadii.pill),
-                            ),
-                            child: const Center(
-                              child: Text(
-                                'Xóa mẫu',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  color: DuvansiColors.coral,
-                                ),
+                                'Mở cài đặt máy',
+                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                               ),
                             ),
                           ),
@@ -1440,6 +1443,290 @@ class _ProfileTab extends StatelessWidget {
                     ],
                   ),
                 ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Dynamic customizable reminders
+          _SettingCard(
+            isDark: isDark,
+            title: 'Nhắc nhở hằng ngày',
+            trailing: BouncyPress(
+              onTap: () => _openAddReminder(context),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                decoration: BoxDecoration(
+                  color: vibe.primary.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '+ Thêm',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: vibe.primary,
+                  ),
+                ),
+              ),
+            ),
+            child: Column(
+              children: s.reminders.isEmpty
+                  ? [
+                      Text(
+                        'Chưa có nhắc nhở nào.',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                    ]
+                  : s.reminders.map((r) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: GestureDetector(
+                                onTap: () => _openAddReminder(context, existing: r),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      r.formattedTime,
+                                      style: const TextStyle(
+                                        fontFamily: 'Unbounded',
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    Text(
+                                      r.message,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context).textTheme.bodyMedium,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            Switch.adaptive(
+                              value: r.enabled,
+                              activeTrackColor: vibe.primary,
+                              onChanged: (v) => repository.updateReminder(r.copyWith(enabled: v)),
+                            ),
+                            IconButton(
+                              onPressed: () => repository.removeReminder(r.id),
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                size: 18,
+                                color: DuvansiColors.coral,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Storage & Location
+          _SettingCard(
+            isDark: isDark,
+            title: 'Lưu trữ (${formatBytes(repository.totalSizeBytes)})',
+            child: Column(
+              children: [
+                SlidingPillSwitch(
+                  height: 44,
+                  labels: const ['Trong app', 'Album 2027'],
+                  selectedIndex: s.storageMode == StorageMode.vaultAndAlbum ? 1 : 0,
+                  activeGradient: LinearGradient(colors: [vibe.primary, vibe.secondary]),
+                  onChanged: (i) => repository.updateSettings(
+                    s.copyWith(
+                      storageMode:
+                          i == 1 ? StorageMode.vaultAndAlbum : StorageMode.privateVault,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    const Text('Lưu vị trí cùng ảnh'),
+                    const Spacer(),
+                    Switch.adaptive(
+                      value: s.saveLocation,
+                      activeTrackColor: vibe.primary,
+                      onChanged: (v) => repository.updateSettings(s.copyWith(saveLocation: v)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Google Drive sync
+          _SettingCard(
+            isDark: isDark,
+            title: 'Google Drive',
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        s.driveConnected ? 'Đã liên kết 2027_Backup/' : 'Chưa liên kết',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    Text(
+                      '${repository.pendingSyncCount} chờ',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: repository.pendingSyncCount == 0
+                            ? DuvansiColors.mint
+                            : DuvansiColors.amber,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    const Text('Chỉ đồng bộ qua Wi-Fi'),
+                    const Spacer(),
+                    Switch.adaptive(
+                      value: s.wifiOnlySync,
+                      activeTrackColor: vibe.primary,
+                      onChanged: (v) => repository.updateSettings(s.copyWith(wifiOnlySync: v)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                BouncyPress(
+                  onTap: repository.syncing
+                      ? null
+                      : () async {
+                          if (!s.driveConnected) {
+                            await repository.updateSettings(s.copyWith(driveConnected: true));
+                          }
+                          final n = await repository.triggerDriveSync();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  n > 0 ? 'Đã đồng bộ $n ảnh' : 'Đã đồng bộ đầy đủ',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                  child: Container(
+                    height: 46,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(colors: [vibe.primary, vibe.secondary]),
+                      borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+                    ),
+                    child: Center(
+                      child: repository.syncing
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Text(
+                              s.driveConnected ? 'Đồng bộ ngay' : 'Liên kết Drive',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Theme & replay intro
+          _SettingCard(
+            isDark: isDark,
+            title: 'Giao diện',
+            child: Column(
+              children: [
+                SlidingPillSwitch(
+                  height: 42,
+                  labels: const ['Tự động', 'Sáng', 'Tối'],
+                  selectedIndex: s.themeModeIndex,
+                  activeGradient: LinearGradient(colors: [vibe.primary, vibe.secondary]),
+                  onChanged: (i) => repository.updateSettings(s.copyWith(themeModeIndex: i)),
+                ),
+                const SizedBox(height: 12),
+                BouncyPress(
+                  onTap: onReplayIntro,
+                  child: Container(
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? DuvansiColors.cardMutedDark
+                          : DuvansiColors.cardMutedLight,
+                      borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+                    ),
+                    child: const Center(
+                      child: Text(
+                        'Xem lại Intro',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PermRow extends StatelessWidget {
+  const _PermRow({
+    required this.label,
+    required this.granted,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool granted;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Text(label, style: Theme.of(context).textTheme.bodyLarge),
+          const Spacer(),
+          BouncyPress(
+            onTap: granted ? null : onTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+              decoration: BoxDecoration(
+                color: (granted ? DuvansiColors.mint : DuvansiColors.amber)
+                    .withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                granted ? 'Đã cấp' : 'Cấp quyền',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: granted ? DuvansiColors.mint : DuvansiColors.amber,
+                ),
               ),
             ),
           ),
@@ -1454,11 +1741,13 @@ class _SettingCard extends StatelessWidget {
     required this.isDark,
     required this.title,
     required this.child,
+    this.trailing,
   });
 
   final bool isDark;
   final String title;
   final Widget child;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -1471,7 +1760,13 @@ class _SettingCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: Theme.of(context).textTheme.labelSmall),
+          Row(
+            children: [
+              Text(title, style: Theme.of(context).textTheme.labelSmall),
+              const Spacer(),
+              ?trailing,
+            ],
+          ),
           const SizedBox(height: 12),
           child,
         ],

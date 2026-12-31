@@ -19,8 +19,8 @@ enum MoodType {
 }
 
 enum StorageMode {
-  privateVault('private_vault', 'Vault riêng trong app'),
-  vaultAndAlbum('vault_and_album', 'Vault + Album riêng 2027');
+  privateVault('private_vault', 'Trong app'),
+  vaultAndAlbum('vault_and_album', 'Album 2027');
 
   const StorageMode(this.id, this.label);
   final String id;
@@ -33,7 +33,7 @@ enum StorageMode {
 enum SyncState {
   pending('pending', 'Chờ đồng bộ'),
   uploading('uploading', 'Đang tải lên'),
-  synced('synced', 'Đã lưu Drive'),
+  synced('synced', 'Đã đồng bộ'),
   failed('failed', 'Cần thử lại');
 
   const SyncState(this.id, this.label);
@@ -49,91 +49,125 @@ class LensPreset {
     required this.label,
     required this.zoomRatio,
     required this.focalLengthMm,
-    required this.description,
   });
 
   final String label;
   final double zoomRatio;
   final int focalLengthMm;
-  final String description;
 }
 
+/// Hardware optimization runs silently under the hood without cluttering the UI.
 class DeviceProfile {
   const DeviceProfile({
     required this.id,
-    required this.displayName,
-    required this.platform,
-    required this.isTargetFlagship,
     required this.lenses,
     required this.supportsRaw,
     required this.supportsHeif,
-    required this.hdrLabel,
-    required this.tuningSummary,
   });
 
   final String id;
-  final String displayName;
-  final String platform;
-  final bool isTargetFlagship;
   final List<LensPreset> lenses;
   final bool supportsRaw;
   final bool supportsHeif;
-  final String hdrLabel;
-  final String tuningSummary;
 
   static const DeviceProfile vivoX200Pro = DeviceProfile(
     id: 'vivo_x200_pro',
-    displayName: 'vivo X200 Pro',
-    platform: 'android',
-    isTargetFlagship: true,
     lenses: [
-      LensPreset(label: '0.6x', zoomRatio: 0.6, focalLengthMm: 15, description: 'Góc siêu rộng 50MP'),
-      LensPreset(label: '1x', zoomRatio: 1.0, focalLengthMm: 23, description: 'Sony LYT-818 50MP'),
-      LensPreset(label: '2x', zoomRatio: 2.0, focalLengthMm: 46, description: 'Chân dung 46mm'),
-      LensPreset(label: '3.7x', zoomRatio: 3.7, focalLengthMm: 85, description: 'ZEISS APO 200MP'),
+      LensPreset(label: '0.6x', zoomRatio: 0.6, focalLengthMm: 15),
+      LensPreset(label: '1x', zoomRatio: 1.0, focalLengthMm: 23),
+      LensPreset(label: '2x', zoomRatio: 2.0, focalLengthMm: 46),
+      LensPreset(label: '3.7x', zoomRatio: 3.7, focalLengthMm: 85),
     ],
     supportsRaw: true,
     supportsHeif: true,
-    hdrLabel: 'CameraX HDR + OIS',
-    tuningSummary: 'Ưu tiên MAXIMIZE_QUALITY, OIS bật, tắt EIS tĩnh, hỗ trợ Vendor Extensions.',
   );
 
   static const DeviceProfile iphone14ProMax = DeviceProfile(
     id: 'iphone_14_pm',
-    displayName: 'iPhone 14 Pro Max',
-    platform: 'ios',
-    isTargetFlagship: true,
     lenses: [
-      LensPreset(label: '0.5x', zoomRatio: 0.5, focalLengthMm: 13, description: 'Ultra Wide Macro'),
-      LensPreset(label: '1x', zoomRatio: 1.0, focalLengthMm: 24, description: 'Main 48MP Quad-Pixel'),
-      LensPreset(label: '2x', zoomRatio: 2.0, focalLengthMm: 48, description: 'Crop quang học 12MP'),
-      LensPreset(label: '3x', zoomRatio: 3.0, focalLengthMm: 77, description: 'Telephoto OIS'),
+      LensPreset(label: '0.5x', zoomRatio: 0.5, focalLengthMm: 13),
+      LensPreset(label: '1x', zoomRatio: 1.0, focalLengthMm: 24),
+      LensPreset(label: '2x', zoomRatio: 2.0, focalLengthMm: 48),
+      LensPreset(label: '3x', zoomRatio: 3.0, focalLengthMm: 77),
     ],
     supportsRaw: true,
     supportsHeif: true,
-    hdrLabel: 'Photonic Engine · P3',
-    tuningSummary: 'builtInTripleCamera, photoQuality .quality, Display P3, ProMotion 120Hz.',
   );
 
-  static DeviceProfile genericFallback({
-    String model = 'Thiết bị của bạn',
-    String platform = 'android',
+  static const DeviceProfile genericFallback = DeviceProfile(
+    id: 'generic_fallback',
+    lenses: [
+      LensPreset(label: '0.5x', zoomRatio: 0.5, focalLengthMm: 14),
+      LensPreset(label: '1x', zoomRatio: 1.0, focalLengthMm: 24),
+      LensPreset(label: '2x', zoomRatio: 2.0, focalLengthMm: 48),
+    ],
+    supportsRaw: false,
+    supportsHeif: false,
+  );
+}
+
+class ReminderRule {
+  const ReminderRule({
+    required this.id,
+    required this.hour,
+    required this.minute,
+    required this.message,
+    this.enabled = true,
+  });
+
+  final String id;
+  final int hour;
+  final int minute;
+  final String message;
+  final bool enabled;
+
+  String get formattedTime =>
+      '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+
+  ReminderRule copyWith({
+    int? hour,
+    int? minute,
+    String? message,
+    bool? enabled,
   }) =>
-      DeviceProfile(
-        id: 'generic_fallback',
-        displayName: model,
-        platform: platform,
-        isTargetFlagship: false,
-        lenses: const [
-          LensPreset(label: '0.5x', zoomRatio: 0.5, focalLengthMm: 14, description: 'Góc rộng'),
-          LensPreset(label: '1x', zoomRatio: 1.0, focalLengthMm: 24, description: 'Camera chính'),
-          LensPreset(label: '2x', zoomRatio: 2.0, focalLengthMm: 48, description: 'Zoom 2x'),
-        ],
-        supportsRaw: false,
-        supportsHeif: false,
-        hdrLabel: 'Auto HDR',
-        tuningSummary: 'Tự dò ống kính, độ phân giải & chống rung an toàn theo phần cứng máy.',
+      ReminderRule(
+        id: id,
+        hour: hour ?? this.hour,
+        minute: minute ?? this.minute,
+        message: message ?? this.message,
+        enabled: enabled ?? this.enabled,
       );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'hour': hour,
+        'minute': minute,
+        'message': message,
+        'enabled': enabled,
+      };
+
+  factory ReminderRule.fromJson(Map<String, dynamic> json) => ReminderRule(
+        id: json['id'] as String? ?? 'rem_${DateTime.now().millisecondsSinceEpoch}',
+        hour: (json['hour'] as num?)?.toInt() ?? 20,
+        minute: (json['minute'] as num?)?.toInt() ?? 0,
+        message: json['message'] as String? ?? 'Lưu khoảnh khắc hôm nay nhé.',
+        enabled: json['enabled'] as bool? ?? true,
+      );
+
+  static const List<ReminderRule> defaults = [
+    ReminderRule(
+      id: 'rem_default_1',
+      hour: 20,
+      minute: 0,
+      message: 'Hôm nay bạn chưa chụp tấm nào.',
+    ),
+    ReminderRule(
+      id: 'rem_default_2',
+      hour: 22,
+      minute: 30,
+      message: 'Sắp hết ngày rồi, chụp nhanh 1 tấm nhé!',
+    ),
+  ];
 }
 
 class PhotoItem {
@@ -141,7 +175,6 @@ class PhotoItem {
     required this.photoId,
     required this.dayKey,
     required this.capturedAtUtc,
-    this.timeSource = 'device_clock',
     this.note = '',
     this.mood = MoodType.chill,
     this.tags = const [],
@@ -153,12 +186,14 @@ class PhotoItem {
     this.height = 3024,
     this.sizeBytes = 0,
     this.sha256 = '',
-    this.deviceModel = 'DUVANSI Camera',
     this.lensLabel = '1x',
     this.focalLengthMm = 24,
     this.iso = 80,
     this.shutterSpeed = '1/120',
     this.evBias = 0.0,
+    this.latitude,
+    this.longitude,
+    this.locationLabel,
     this.gradientA = 0xFF00A8FF,
     this.gradientB = 0xFF8445FF,
     this.syncState = SyncState.pending,
@@ -170,7 +205,6 @@ class PhotoItem {
   final String photoId;
   final String dayKey;
   final DateTime capturedAtUtc;
-  final String timeSource;
   final String note;
   final MoodType mood;
   final List<String> tags;
@@ -182,12 +216,14 @@ class PhotoItem {
   final int height;
   final int sizeBytes;
   final String sha256;
-  final String deviceModel;
   final String lensLabel;
   final int focalLengthMm;
   final int iso;
   final String shutterSpeed;
   final double evBias;
+  final double? latitude;
+  final double? longitude;
+  final String? locationLabel;
   final int gradientA;
   final int gradientB;
   final SyncState syncState;
@@ -207,7 +243,6 @@ class PhotoItem {
         photoId: photoId,
         dayKey: dayKey,
         capturedAtUtc: capturedAtUtc,
-        timeSource: timeSource,
         note: note ?? this.note,
         mood: mood ?? this.mood,
         tags: tags ?? this.tags,
@@ -219,12 +254,14 @@ class PhotoItem {
         height: height,
         sizeBytes: sizeBytes,
         sha256: sha256,
-        deviceModel: deviceModel,
         lensLabel: lensLabel,
         focalLengthMm: focalLengthMm,
         iso: iso,
         shutterSpeed: shutterSpeed,
         evBias: evBias,
+        latitude: latitude,
+        longitude: longitude,
+        locationLabel: locationLabel,
         gradientA: gradientA,
         gradientB: gradientB,
         syncState: syncState ?? this.syncState,
@@ -237,7 +274,6 @@ class PhotoItem {
         'photoId': photoId,
         'dayKey': dayKey,
         'capturedAtUtc': capturedAtUtc.toIso8601String(),
-        'timeSource': timeSource,
         'note': note,
         'mood': mood.id,
         'tags': tags,
@@ -249,12 +285,14 @@ class PhotoItem {
         'height': height,
         'sizeBytes': sizeBytes,
         'sha256': sha256,
-        'deviceModel': deviceModel,
         'lensLabel': lensLabel,
         'focalLengthMm': focalLengthMm,
         'iso': iso,
         'shutterSpeed': shutterSpeed,
         'evBias': evBias,
+        'latitude': latitude,
+        'longitude': longitude,
+        'locationLabel': locationLabel,
         'gradientA': gradientA,
         'gradientB': gradientB,
         'syncState': syncState.id,
@@ -266,8 +304,8 @@ class PhotoItem {
   factory PhotoItem.fromJson(Map<String, dynamic> json) => PhotoItem(
         photoId: json['photoId'] as String,
         dayKey: json['dayKey'] as String,
-        capturedAtUtc: DateTime.tryParse(json['capturedAtUtc'] as String? ?? '') ?? DateTime.now().toUtc(),
-        timeSource: json['timeSource'] as String? ?? 'device_clock',
+        capturedAtUtc:
+            DateTime.tryParse(json['capturedAtUtc'] as String? ?? '') ?? DateTime.now().toUtc(),
         note: json['note'] as String? ?? '',
         mood: MoodType.fromId(json['mood'] as String?),
         tags: (json['tags'] as List<dynamic>? ?? []).map((e) => e.toString()).toList(),
@@ -279,12 +317,14 @@ class PhotoItem {
         height: json['height'] as int? ?? 3024,
         sizeBytes: json['sizeBytes'] as int? ?? 0,
         sha256: json['sha256'] as String? ?? '',
-        deviceModel: json['deviceModel'] as String? ?? 'DUVANSI Camera',
         lensLabel: json['lensLabel'] as String? ?? '1x',
         focalLengthMm: json['focalLengthMm'] as int? ?? 24,
         iso: json['iso'] as int? ?? 80,
         shutterSpeed: json['shutterSpeed'] as String? ?? '1/120',
         evBias: (json['evBias'] as num?)?.toDouble() ?? 0.0,
+        latitude: (json['latitude'] as num?)?.toDouble(),
+        longitude: (json['longitude'] as num?)?.toDouble(),
+        locationLabel: json['locationLabel'] as String?,
         gradientA: json['gradientA'] as int? ?? 0xFF00A8FF,
         gradientB: json['gradientB'] as int? ?? 0xFF8445FF,
         syncState: SyncState.fromId(json['syncState'] as String?),
@@ -342,14 +382,15 @@ class DayEntry {
         dailyNote: json['dailyNote'] as String? ?? '',
         mood: MoodType.fromId(json['mood'] as String?),
         tags: (json['tags'] as List<dynamic>? ?? []).map((e) => e.toString()).toList(),
-        updatedAtUtc: DateTime.tryParse(json['updatedAtUtc'] as String? ?? '') ?? DateTime.now().toUtc(),
+        updatedAtUtc:
+            DateTime.tryParse(json['updatedAtUtc'] as String? ?? '') ?? DateTime.now().toUtc(),
       );
 }
 
 class UserProfile {
   const UserProfile({
-    required this.displayName,
-    required this.handle,
+    this.displayName = 'Bạn',
+    this.handle = 'duvansi',
     this.vibeId = 'ocean',
     required this.createdAtUtc,
   });
@@ -379,49 +420,40 @@ class UserProfile {
       };
 
   factory UserProfile.fromJson(Map<String, dynamic> json) => UserProfile(
-        displayName: json['displayName'] as String? ?? '',
-        handle: json['handle'] as String? ?? '',
+        displayName: json['displayName'] as String? ?? 'Bạn',
+        handle: json['handle'] as String? ?? 'duvansi',
         vibeId: json['vibeId'] as String? ?? 'ocean',
-        createdAtUtc: DateTime.tryParse(json['createdAtUtc'] as String? ?? '') ?? DateTime.now().toUtc(),
+        createdAtUtc:
+            DateTime.tryParse(json['createdAtUtc'] as String? ?? '') ?? DateTime.now().toUtc(),
       );
 }
 
 class AppSettings {
   const AppSettings({
     this.storageMode = StorageMode.privateVault,
-    this.themeModeIndex = 0, // 0 system, 1 light, 2 dark
-    this.reminder1Enabled = true,
-    this.reminder1Hour = 20,
-    this.reminder1Minute = 0,
-    this.reminder2Enabled = true,
-    this.reminder2Hour = 22,
-    this.reminder2Minute = 30,
+    this.themeModeIndex = 0,
+    this.reminders = ReminderRule.defaults,
+    this.saveLocation = true,
     this.driveConnected = false,
     this.driveEmail,
     this.wifiOnlySync = true,
-    this.autoSyncEnabled = true,
     this.defaultQualityHigh = true,
     this.gridEnabled = true,
-    this.hapticsEnabled = true,
     this.lastSyncUtc,
+    this.permissionsPrompted = false,
   });
 
   final StorageMode storageMode;
   final int themeModeIndex;
-  final bool reminder1Enabled;
-  final int reminder1Hour;
-  final int reminder1Minute;
-  final bool reminder2Enabled;
-  final int reminder2Hour;
-  final int reminder2Minute;
+  final List<ReminderRule> reminders;
+  final bool saveLocation;
   final bool driveConnected;
   final String? driveEmail;
   final bool wifiOnlySync;
-  final bool autoSyncEnabled;
   final bool defaultQualityHigh;
   final bool gridEnabled;
-  final bool hapticsEnabled;
   final DateTime? lastSyncUtc;
+  final bool permissionsPrompted;
 
   ThemeMode get themeMode => switch (themeModeIndex) {
         1 => ThemeMode.light,
@@ -432,77 +464,69 @@ class AppSettings {
   AppSettings copyWith({
     StorageMode? storageMode,
     int? themeModeIndex,
-    bool? reminder1Enabled,
-    int? reminder1Hour,
-    int? reminder1Minute,
-    bool? reminder2Enabled,
-    int? reminder2Hour,
-    int? reminder2Minute,
+    List<ReminderRule>? reminders,
+    bool? saveLocation,
     bool? driveConnected,
     String? driveEmail,
     bool? wifiOnlySync,
-    bool? autoSyncEnabled,
     bool? defaultQualityHigh,
     bool? gridEnabled,
-    bool? hapticsEnabled,
     DateTime? lastSyncUtc,
+    bool? permissionsPrompted,
   }) =>
       AppSettings(
         storageMode: storageMode ?? this.storageMode,
         themeModeIndex: themeModeIndex ?? this.themeModeIndex,
-        reminder1Enabled: reminder1Enabled ?? this.reminder1Enabled,
-        reminder1Hour: reminder1Hour ?? this.reminder1Hour,
-        reminder1Minute: reminder1Minute ?? this.reminder1Minute,
-        reminder2Enabled: reminder2Enabled ?? this.reminder2Enabled,
-        reminder2Hour: reminder2Hour ?? this.reminder2Hour,
-        reminder2Minute: reminder2Minute ?? this.reminder2Minute,
+        reminders: reminders ?? this.reminders,
+        saveLocation: saveLocation ?? this.saveLocation,
         driveConnected: driveConnected ?? this.driveConnected,
         driveEmail: driveEmail ?? this.driveEmail,
         wifiOnlySync: wifiOnlySync ?? this.wifiOnlySync,
-        autoSyncEnabled: autoSyncEnabled ?? this.autoSyncEnabled,
         defaultQualityHigh: defaultQualityHigh ?? this.defaultQualityHigh,
         gridEnabled: gridEnabled ?? this.gridEnabled,
-        hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
         lastSyncUtc: lastSyncUtc ?? this.lastSyncUtc,
+        permissionsPrompted: permissionsPrompted ?? this.permissionsPrompted,
       );
 
   Map<String, dynamic> toJson() => {
         'storageMode': storageMode.id,
         'themeModeIndex': themeModeIndex,
-        'reminder1Enabled': reminder1Enabled,
-        'reminder1Hour': reminder1Hour,
-        'reminder1Minute': reminder1Minute,
-        'reminder2Enabled': reminder2Enabled,
-        'reminder2Hour': reminder2Hour,
-        'reminder2Minute': reminder2Minute,
+        'reminders': reminders.map((r) => r.toJson()).toList(),
+        'saveLocation': saveLocation,
         'driveConnected': driveConnected,
         'driveEmail': driveEmail,
         'wifiOnlySync': wifiOnlySync,
-        'autoSyncEnabled': autoSyncEnabled,
         'defaultQualityHigh': defaultQualityHigh,
         'gridEnabled': gridEnabled,
-        'hapticsEnabled': hapticsEnabled,
         'lastSyncUtc': lastSyncUtc?.toIso8601String(),
+        'permissionsPrompted': permissionsPrompted,
       };
 
-  factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
-        storageMode: StorageMode.fromId(json['storageMode'] as String?),
-        themeModeIndex: json['themeModeIndex'] as int? ?? 0,
-        reminder1Enabled: json['reminder1Enabled'] as bool? ?? true,
-        reminder1Hour: json['reminder1Hour'] as int? ?? 20,
-        reminder1Minute: json['reminder1Minute'] as int? ?? 0,
-        reminder2Enabled: json['reminder2Enabled'] as bool? ?? true,
-        reminder2Hour: json['reminder2Hour'] as int? ?? 22,
-        reminder2Minute: json['reminder2Minute'] as int? ?? 30,
-        driveConnected: json['driveConnected'] as bool? ?? false,
-        driveEmail: json['driveEmail'] as String?,
-        wifiOnlySync: json['wifiOnlySync'] as bool? ?? true,
-        autoSyncEnabled: json['autoSyncEnabled'] as bool? ?? true,
-        defaultQualityHigh: json['defaultQualityHigh'] as bool? ?? true,
-        gridEnabled: json['gridEnabled'] as bool? ?? true,
-        hapticsEnabled: json['hapticsEnabled'] as bool? ?? true,
-        lastSyncUtc: DateTime.tryParse(json['lastSyncUtc'] as String? ?? ''),
-      );
+  factory AppSettings.fromJson(Map<String, dynamic> json) {
+    final remList = json['reminders'];
+    List<ReminderRule> parsedReminders;
+    if (remList is List<dynamic> && remList.isNotEmpty) {
+      parsedReminders = remList
+          .whereType<Map<String, dynamic>>()
+          .map(ReminderRule.fromJson)
+          .toList();
+    } else {
+      parsedReminders = ReminderRule.defaults;
+    }
+    return AppSettings(
+      storageMode: StorageMode.fromId(json['storageMode'] as String?),
+      themeModeIndex: json['themeModeIndex'] as int? ?? 0,
+      reminders: parsedReminders,
+      saveLocation: json['saveLocation'] as bool? ?? true,
+      driveConnected: json['driveConnected'] as bool? ?? false,
+      driveEmail: json['driveEmail'] as String?,
+      wifiOnlySync: json['wifiOnlySync'] as bool? ?? true,
+      defaultQualityHigh: json['defaultQualityHigh'] as bool? ?? true,
+      gridEnabled: json['gridEnabled'] as bool? ?? true,
+      lastSyncUtc: DateTime.tryParse(json['lastSyncUtc'] as String? ?? ''),
+      permissionsPrompted: json['permissionsPrompted'] as bool? ?? false,
+    );
+  }
 }
 
 String formatDayKey(DateTime date) {

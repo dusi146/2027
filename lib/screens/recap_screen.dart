@@ -18,10 +18,8 @@ class RecapScreen extends StatelessWidget {
       builder: (context, _) {
         final photos = repository.activePhotos;
         final isDark = Theme.of(context).brightness == Brightness.dark;
-        final vibe = DuvansiVibe.byId(repository.profile?.vibeId ?? 'ocean');
+        final vibe = DuvansiVibe.byId(repository.profile.vibeId);
         final moods = repository.moodCounts.entries.toList()
-          ..sort((a, b) => b.value.compareTo(a.value));
-        final devices = repository.deviceCounts.entries.toList()
           ..sort((a, b) => b.value.compareTo(a.value));
         final maxMood = moods.isEmpty ? 1 : moods.first.value;
 
@@ -30,284 +28,200 @@ class RecapScreen extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 120),
             children: [
-              StaggeredEntrance(
-                index: 0,
-                child: Text(
-                  'Recap',
-                  style: Theme.of(context).textTheme.displaySmall,
-                ),
-              ),
-              const SizedBox(height: 6),
-              StaggeredEntrance(
-                index: 1,
-                child: Text(
-                  'Tất cả khoảnh khắc gom lại trong một chuyển động mượt mà.',
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-              ),
-              const SizedBox(height: 20),
+              Text('Recap', style: Theme.of(context).textTheme.displaySmall),
+              const SizedBox(height: 18),
 
               // Story Slideshow launch card
-              StaggeredEntrance(
-                index: 2,
-                child: BouncyPress(
-                  onTap: photos.isEmpty
-                      ? null
-                      : () => Navigator.push(
-                            context,
-                            CircularRevealRoute<void>(
-                              page: _RecapStoryPlayer(photos: photos),
-                            ),
+              BouncyPress(
+                onTap: photos.isEmpty
+                    ? null
+                    : () => Navigator.push(
+                          context,
+                          CircularRevealRoute<void>(
+                            page: _RecapStoryPlayer(photos: photos),
                           ),
-                  child: ShimmerSweep(
-                    child: Container(
-                      height: 196,
-                      padding: const EdgeInsets.all(22),
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [vibe.primary, vibe.secondary],
                         ),
-                        borderRadius: BorderRadius.circular(DuvansiRadii.xl),
+                child: ShimmerSweep(
+                  child: Container(
+                    height: 192,
+                    padding: const EdgeInsets.all(22),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [vibe.primary, vibe.secondary],
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.2),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              '${photos.length} khung hình',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white,
-                              ),
-                            ),
+                      borderRadius: BorderRadius.circular(DuvansiRadii.xl),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.2),
+                            borderRadius: BorderRadius.circular(999),
                           ),
-                          const Spacer(),
-                          const Text(
-                            'Phát Story Recap',
-                            style: TextStyle(
-                              fontFamily: 'Unbounded',
-                              fontSize: 20,
-                              fontWeight: FontWeight.w600,
+                          child: Text(
+                            '${photos.length} khung hình',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
                               color: Colors.white,
                             ),
                           ),
-                          const SizedBox(height: 6),
-                          Text(
-                            photos.isEmpty
-                                ? 'Chụp ảnh đầu tiên để tạo thước phim.'
-                                : 'Chạm để xem slideshow tự động mượt mà',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              color: Colors.white.withValues(alpha: 0.88),
-                            ),
+                        ),
+                        const Spacer(),
+                        const Text(
+                          'Phát Story Recap',
+                          style: TextStyle(
+                            fontFamily: 'Unbounded',
+                            fontSize: 20,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
                           ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              // Stats Grid
-              StaggeredEntrance(
-                index: 3,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _StatCard(
-                        label: 'Tổng ảnh',
-                        value: repository.totalPhotos,
-                        accent: vibe.primary,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _StatCard(
-                        label: 'Ngày đã lưu',
-                        value: repository.activeDaysCount,
-                        accent: vibe.secondary,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _StatCard(
-                        label: 'Streak max',
-                        value: repository.longestStreak,
-                        suffix: 'd',
-                        accent: DuvansiColors.mint,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              // Mood bars
-              if (moods.isNotEmpty)
-                StaggeredEntrance(
-                  index: 4,
-                  child: Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: isDark ? DuvansiColors.cardDark : DuvansiColors.cardLight,
-                      borderRadius: BorderRadius.circular(DuvansiRadii.lg),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Sắc thái cảm xúc', style: Theme.of(context).textTheme.titleMedium),
-                        const SizedBox(height: 14),
-                        ...moods.map((e) {
-                          final ratio = (e.value / maxMood).clamp(0.08, 1.0);
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Row(
-                              children: [
-                                SizedBox(
-                                  width: 82,
-                                  child: Text(
-                                    e.key.label,
-                                    style: Theme.of(context).textTheme.bodyMedium,
-                                  ),
-                                ),
-                                Expanded(
-                                  child: LayoutBuilder(
-                                    builder: (context, c) => Stack(
-                                      children: [
-                                        Container(
-                                          height: 12,
-                                          decoration: BoxDecoration(
-                                            color: e.key.color.withValues(alpha: 0.14),
-                                            borderRadius: BorderRadius.circular(99),
-                                          ),
-                                        ),
-                                        TweenAnimationBuilder<double>(
-                                          tween: Tween(begin: 0, end: ratio),
-                                          duration: const Duration(milliseconds: 900),
-                                          curve: DuvansiMotion.springOut,
-                                          builder: (_, v, _) => Container(
-                                            height: 12,
-                                            width: c.maxWidth * v,
-                                            decoration: BoxDecoration(
-                                              color: e.key.color,
-                                              borderRadius: BorderRadius.circular(99),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Text(
-                                  '${e.value}',
-                                  style: Theme.of(context).textTheme.labelLarge,
-                                ),
-                              ],
-                            ),
-                          );
-                        }),
-                      ],
-                    ),
-                  ),
-                ),
-
-              if (devices.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                StaggeredEntrance(
-                  index: 5,
-                  child: Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: isDark ? DuvansiColors.cardDark : DuvansiColors.cardLight,
-                      borderRadius: BorderRadius.circular(DuvansiRadii.lg),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Thiết bị đã chụp', style: Theme.of(context).textTheme.titleMedium),
-                        const SizedBox(height: 12),
-                        ...devices.map(
-                          (e) => Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 6),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 10,
-                                  height: 10,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: e.key.toLowerCase().contains('x200')
-                                        ? DuvansiColors.electricBlue
-                                        : DuvansiColors.violet,
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(e.key, style: Theme.of(context).textTheme.bodyLarge),
-                                ),
-                                Text(
-                                  '${e.value} ảnh',
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                ),
-                              ],
-                            ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          photos.isEmpty
+                              ? 'Chụp ảnh đầu tiên để tạo thước phim.'
+                              : 'Chạm để xem slideshow mượt mà',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: Colors.white.withValues(alpha: 0.88),
                           ),
                         ),
                       ],
                     ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              Row(
+                children: [
+                  Expanded(
+                    child: _StatCard(
+                      label: 'Tổng ảnh',
+                      value: repository.totalPhotos,
+                      accent: vibe.primary,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _StatCard(
+                      label: 'Ngày đã lưu',
+                      value: repository.activeDaysCount,
+                      accent: vibe.secondary,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _StatCard(
+                      label: 'Streak max',
+                      value: repository.longestStreak,
+                      suffix: 'd',
+                      accent: DuvansiColors.mint,
+                    ),
+                  ),
+                ],
+              ),
+
+              if (moods.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: isDark ? DuvansiColors.cardDark : DuvansiColors.cardLight,
+                    borderRadius: BorderRadius.circular(DuvansiRadii.lg),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Sắc thái cảm xúc', style: Theme.of(context).textTheme.titleMedium),
+                      const SizedBox(height: 14),
+                      ...moods.map((e) {
+                        final ratio = (e.value / maxMood).clamp(0.08, 1.0);
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 82,
+                                child: Text(
+                                  e.key.label,
+                                  style: Theme.of(context).textTheme.bodyMedium,
+                                ),
+                              ),
+                              Expanded(
+                                child: LayoutBuilder(
+                                  builder: (context, c) => Stack(
+                                    children: [
+                                      Container(
+                                        height: 12,
+                                        decoration: BoxDecoration(
+                                          color: e.key.color.withValues(alpha: 0.14),
+                                          borderRadius: BorderRadius.circular(99),
+                                        ),
+                                      ),
+                                      TweenAnimationBuilder<double>(
+                                        tween: Tween(begin: 0, end: ratio),
+                                        duration: const Duration(milliseconds: 900),
+                                        curve: DuvansiMotion.springOut,
+                                        builder: (_, v, _) => Container(
+                                          height: 12,
+                                          width: c.maxWidth * v,
+                                          decoration: BoxDecoration(
+                                            color: e.key.color,
+                                            borderRadius: BorderRadius.circular(99),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Text('${e.value}', style: Theme.of(context).textTheme.labelLarge),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
                   ),
                 ),
               ],
 
               if (photos.isNotEmpty) ...[
                 const SizedBox(height: 16),
-                StaggeredEntrance(
-                  index: 6,
-                  child: Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: isDark ? DuvansiColors.cardDark : DuvansiColors.cardLight,
-                      borderRadius: BorderRadius.circular(DuvansiRadii.lg),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(left: 4, bottom: 12),
-                          child: Text(
-                            'Lưới ký ức',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: isDark ? DuvansiColors.cardDark : DuvansiColors.cardLight,
+                    borderRadius: BorderRadius.circular(DuvansiRadii.lg),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(left: 4, bottom: 12),
+                        child: Text(
+                          'Lưới ký ức',
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
-                        GridView.builder(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 3,
-                            crossAxisSpacing: 8,
-                            mainAxisSpacing: 8,
-                          ),
-                          itemCount: photos.take(9).length,
-                          itemBuilder: (_, i) => PhotoArt(
-                            photo: photos[i],
-                            borderRadius: 16,
-                          ),
+                      ),
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          crossAxisSpacing: 8,
+                          mainAxisSpacing: 8,
                         ),
-                      ],
-                    ),
+                        itemCount: photos.take(9).length,
+                        itemBuilder: (_, i) => PhotoArt(photo: photos[i], borderRadius: 16),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -406,9 +320,7 @@ class _RecapStoryPlayerState extends State<_RecapStoryPlayer>
 
   void _prev() {
     HapticFeedback.selectionClick();
-    if (_idx > 0) {
-      setState(() => _idx--);
-    }
+    if (_idx > 0) setState(() => _idx--);
     _prog
       ..reset()
       ..forward();
@@ -432,7 +344,6 @@ class _RecapStoryPlayerState extends State<_RecapStoryPlayer>
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Ken Burns smooth zoom + crossfade
             AnimatedSwitcher(
               duration: const Duration(milliseconds: 520),
               child: AnimatedBuilder(
@@ -442,14 +353,9 @@ class _RecapStoryPlayerState extends State<_RecapStoryPlayer>
                   scale: 1.0 + _prog.value * 0.08,
                   child: child,
                 ),
-                child: PhotoArt(
-                  photo: photo,
-                  borderRadius: 0,
-                  useThumb: false,
-                ),
+                child: PhotoArt(photo: photo, borderRadius: 0, useThumb: false),
               ),
             ),
-            // Soft bottom scrim
             Positioned.fill(
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -465,7 +371,6 @@ class _RecapStoryPlayerState extends State<_RecapStoryPlayer>
                 ),
               ),
             ),
-            // Top progress bars
             SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -488,9 +393,7 @@ class _RecapStoryPlayerState extends State<_RecapStoryPlayer>
                                     value: fill,
                                     minHeight: 3.5,
                                     backgroundColor: Colors.white30,
-                                    valueColor: const AlwaysStoppedAnimation<Color>(
-                                      Colors.white,
-                                    ),
+                                    valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
                                   ),
                                 );
                               },
@@ -503,7 +406,9 @@ class _RecapStoryPlayerState extends State<_RecapStoryPlayer>
                     Row(
                       children: [
                         Text(
-                          '${dt.day}/${dt.month}/${dt.year} · ${photo.deviceModel}',
+                          photo.locationLabel != null
+                              ? '${dt.day}/${dt.month}/${dt.year} · ${photo.locationLabel}'
+                              : '${dt.day}/${dt.month}/${dt.year}',
                           style: const TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
@@ -520,11 +425,7 @@ class _RecapStoryPlayerState extends State<_RecapStoryPlayer>
                               color: Colors.white.withValues(alpha: 0.2),
                               shape: BoxShape.circle,
                             ),
-                            child: const Icon(
-                              Icons.close_rounded,
-                              color: Colors.white,
-                              size: 18,
-                            ),
+                            child: const Icon(Icons.close_rounded, color: Colors.white, size: 18),
                           ),
                         ),
                       ],
@@ -538,10 +439,7 @@ class _RecapStoryPlayerState extends State<_RecapStoryPlayer>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 11,
-                                vertical: 5,
-                              ),
+                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
                               decoration: BoxDecoration(
                                 color: photo.mood.color,
                                 borderRadius: BorderRadius.circular(999),

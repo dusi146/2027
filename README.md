@@ -1,34 +1,24 @@
 # DUVANSI (2027)
 
-App nhật ký ảnh mỗi ngày — riêng tư, trẻ trung, bo góc mượt mà, đầy animation, tối ưu chuẩn cho **vivo X200 Pro** và **iPhone 14 Pro Max** (kèm `generic_fallback` tự dò phần cứng cho các máy khác).
+App nhật ký ảnh mỗi ngày — riêng tư, trẻ trung, bo góc mượt mà, đầy chuyển động, tối ưu ngầm phần cứng cho **vivo X200 Pro** và **iPhone 14 Pro Max** (tự fallback an toàn cho các máy khác).
 
-## Điểm nổi bật đã triển khai
+## Phiên bản v1.1.0
 
-- **Intro & Logo thương hiệu:**
-  - Tái hiện thuần Flutter 60/120fps tại [`DuvansiIntroScreen`](lib/screens/intro_screen.dart): chữ **D** và **S** tự vẽ, dải ruy-băng kính lỏng 3D đan chéo trước/sau đổ vào chữ **`v`** phát sáng cyan của **`duvansi`**, mở app bằng hiệu ứng chuyển cảnh mượt mà.
-  - Kèm bản gốc WebGL tại [`assets/intro/duvansi_intro.html`](assets/intro/duvansi_intro.html).
-  - Logo app tại [`assets/images/duvansi_logo.png`](assets/images/duvansi_logo.png), đã xuất sẵn icon Android (`mipmap-*`), iOS (`AppIcon.appiconset`), và Web.
-- **Font đóng gói offline:** `Unbounded` (display) & `Be Vietnam Pro` (đủ dấu tiếng Việt).
-- **Hệ thống chuyển động (`lib/widgets/motion.dart`):**
-  - `BouncyPress` (spring + haptic trên mọi nút/thẻ).
-  - `StaggeredEntrance` (hiệu ứng xuất hiện lần lượt kiểu `.r` của intro).
-  - `CircularRevealRoute` (mở Camera & Recap Story dạng vòng tròn lan tỏa).
-  - `AnimatedGlowHeader` (header bo cong có ánh sáng nền chuyển động liên tục).
-  - `SlidingPillSwitch`, `ShimmerSweep`, `CountUpNumber`, `FloatingAmbient`.
-- **Tạo tên người dùng & Vibe màu (`lib/screens/onboarding_screen.dart`):** không slide hướng dẫn rác — 1 màn gọn gàng với live `@handle` preview và 4 bộ màu trẻ trung.
-- **Camera tối ưu theo thiết bị (`lib/screens/camera_screen.dart`):**
-  - **vivo X200 Pro:** `0.6x (15mm) · 1x (23mm) · 2x (46mm) · 3.7x (85mm ZEISS APO)`.
-  - **iPhone 14 Pro Max:** `0.5x (13mm) · 1x (24mm) · 2x (48mm) · 3x (77mm)`.
-  - Khung ngắm chuyển mượt `4:3 / 1:1 / 16:9`, lưới `3×3`, Flash, Timer (`0s / 3s / 10s`), Tap-to-Focus + nhấn giữ `AE/AF Lock`, thanh kéo `EV`, chất lượng `Gốc / Nhẹ`.
-  - **Không có nút import ảnh từ thư viện** (đảm bảo nguyên tắc không chụp bù).
-- **Lưu trữ thông minh:**
-  - Mặc định **Vault riêng trong app** (`context.filesDir/vault/` trên Android, `Application Support/vault/` trên iOS) — không lẫn thư viện ảnh cá nhân.
-  - Công tắc tùy chọn **+ Album 2027** (Android `MediaStore` `Pictures/2027`, iOS `PHPhotoLibrary` album `2027`).
-- **Lịch / Timeline / Day Detail / Recap Story Player:**
-  - Lịch tháng có thumbnail + badge số ảnh + đổi sang Timeline bằng nút trượt.
-  - Chi tiết ngày có `Hero` animation, vuốt ngang ảnh, sửa note/mood/tag, chọn ảnh bìa, xem EXIF, xóa mềm có hoàn tác.
-  - Recap có thống kê count-up, biểu đồ cảm xúc, thống kê máy chụp, và **Story Slideshow Player** kiểu Ken Burns.
-- **Nhắc nhở hằng ngày & Google Drive Sync (`2027_Backup/`):** tự tắt nhắc nhở hôm nay ngay khi có ≥ 1 ảnh.
+- **Intro chữ ký `DuVanSi` sống động (`lib/widgets/duvansi_signature.dart`):**
+  - Tái hiện sắc nét `DUVANSI_chữ_ký_(2)-g9g8vc.html` (7 nét thư pháp, bề rộng ngòi biến thiên, bóng mềm, ánh xà cừ chảy liên tục).
+  - Sau khi viết xong, chữ ký **bay mượt lên góc trái header Trang chủ** và **tiếp tục chuyển động mãi** nhờ `ValueNotifier` + `RepaintBoundary` (0 widget rebuild, khóa 120fps).
+- **Vào thẳng `Hôm nay`:** bỏ màn hình đăng nhập; chỉnh tên hiển thị, `@username`, và vibe màu ở tab **Tôi**.
+- **Giao diện sạch gọn:** bỏ hoàn toàn các text kỹ thuật thừa (`vivo X200 Pro`, `không lưu lẫn thư viện`, `hồ sơ tối ưu`) khỏi UI — việc tối ưu camera vẫn chạy ngầm theo phần cứng.
+- **Chuyển động mượt mà toàn app:**
+  - Mở **Camera** từ bất kỳ tab nào: toàn bộ thẻ/khung trên tab hiện tại **tách bay sang 2 bên**, thanh nav trượt xuống, camera mở ra từ tâm; đóng camera thì bay ngược lại vị trí cũ.
+  - Chuyển tab theo hướng trượt ngang: tab cũ bay ra, tab mới bay vào.
+- **CameraX thật trên Android (`DuvansiCameraView.kt`):**
+  - `CAPTURE_MODE_MAXIMIZE_QUALITY`, bật `OIS`, tắt EIS tĩnh, hỗ trợ `0.6x / 1x / 2x / 3.7x`, Flash, Timer (`0s / 3s / 10s`), `4:3 / 1:1 / 16:9`, lưới `3×3`, Tap-to-Focus + nhấn giữ `AE/AF Lock`, thanh kéo `EV`, lật camera trước/sau.
+  - `PreviewView.ImplementationMode.COMPATIBLE` để bo góc + scale/fade không nháy đen khi mở camera.
+  - Tự động trích xuất EXIF (ISO, tốc độ màn trập, kích thước), tạo thumbnail `480px`, tính `SHA-256`, lưu vào **Vault riêng** (`context.filesDir/vault/`).
+- **Lưu vị trí (GPS + Geocoder):** tự lưu tọa độ & địa điểm tiếng Việt kèm ảnh (có công tắc bật/tắt ở tab **Tôi**).
+- **Xin quyền 1 lần + Quản lý quyền ở tab `Tôi`:** xin Camera, Vị trí, Thông báo cùng lúc ngay sau khi vào app; nếu lỡ bỏ qua sẽ hiển thị trạng thái và nút cấp lại / mở cài đặt máy ngay trong **Tôi** (kèm chấm đỏ báo hiệu trên tab **Tôi**).
+- **Nhắc nhở hằng ngày tùy chỉnh:** thêm, sửa giờ, sửa lời nhắc, bật/tắt, xóa không giới hạn ngay trong tab **Tôi** (tự tắt nhắc hôm nay khi đã có ≥ 1 ảnh).
 
 ## Tài liệu thiết kế
 - [`docs/PRODUCT_SPEC.md`](docs/PRODUCT_SPEC.md)
@@ -42,9 +32,9 @@ flutter pub get
 flutter analyze
 flutter test
 
-# Build APK (arm64 tối ưu cho vivo X200 Pro & Android hiện đại)
+# Build APK (arm64)
 flutter build apk --release --target-platform android-arm64
 
-# Build IPA (chạy trên macOS / Xcode hoặc CI macOS)
+# Build IPA (macOS / Xcode)
 flutter build ipa --release
 ```

@@ -1,36 +1,53 @@
 package com.duvansi.duvansi
 
+import android.Manifest
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.Shader
+import android.content.pm.PackageManager
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
-import io.flutter.embedding.android.FlutterActivity
+import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import java.io.FileOutputStream
-import java.security.MessageDigest
 import java.util.Calendar
+import java.util.Locale
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private val deviceChannel = "com.duvansi.app/device"
     private val vaultChannel = "com.duvansi.app/vault"
     private val cameraChannel = "com.duvansi.app/camera"
     private val notifChannel = "com.duvansi.app/notifications"
+    private val permChannel = "com.duvansi.app/permissions"
+    private val locationChannel = "com.duvansi.app/location"
+
+    private val permReqCode = 20270
+    private var pendingPermResult: MethodChannel.Result? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
-        // 1. Device Capability Detection (vivo X200 Pro + generic fallback)
+        // Register real CameraX PlatformView
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "com.duvansi.app/camera_view",
+            DuvansiCameraViewFactory(this),
+        )
+
+        // 1. Device Capability Detection (silent under-the-hood optimization)
         MethodChannel(messenger, deviceChannel).setMethodCallHandler { call, result ->
             when (call.method) {
                 "getDeviceInfo" -> result.success(
@@ -46,7 +63,75 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        // 2. Private App Vault (`context.filesDir/vault/` — never scanned by Gallery/MediaStore)
+        // 2. Permissions Hub (request all once + live status for Tôi tab)
+        MethodChannel(messenger, permChannel).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getStatus" -> result.success(permissionStatusMap())
+                "requestAll" -> {
+                    val missing = mutableListOf<String>()
+                    if (!hasPerm(Manifest.permission.CAMERA)) missing.add(Manifest.permission.CAMERA)
+                    if (!hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)) {
+                        missing.add(Manifest.permission.ACCESS_FINE_LOCATION)
+                        missing.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !hasPerm(Manifest.permission.POST_NOTIFICATIONS)
+                    ) {
+                        missing.add(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    if (missing.isEmpty()) {
+                        result.success(permissionStatusMap())
+                    } else {
+                        pendingPermResult = result
+                        ActivityCompat.requestPermissions(this, missing.toTypedArray(), permReqCode)
+                    }
+                }
+                "requestSingle" -> {
+                    val key = call.argument<String>("key") ?: ""
+                    val perms = when (key) {
+                        "camera" -> arrayOf(Manifest.permission.CAMERA)
+                        "location" -> arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                        )
+                        "notifications" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            arrayOf(Manifest.permission.POST_NOTIFICATIONS)
+                        } else emptyArray()
+                        else -> emptyArray()
+                    }
+                    if (perms.isEmpty()) {
+                        result.success(permissionStatusMap())
+                    } else {
+                        pendingPermResult = result
+                        ActivityCompat.requestPermissions(this, perms, permReqCode)
+                    }
+                }
+                "openAppSettings" -> {
+                    val intent = Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null),
+                    )
+                    startActivity(intent)
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        // 3. Location lookup (saves coordinates + readable label with each photo)
+        MethodChannel(messenger, locationChannel).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getCurrentLocation" -> {
+                    Thread {
+                        val locMap = fetchBestLocation()
+                        mainHandler.post { result.success(locMap) }
+                    }.start()
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        // 4. Private App Vault (`context.filesDir/vault/`)
         MethodChannel(messenger, vaultChannel).setMethodCallHandler { call, result ->
             when (call.method) {
                 "readState" -> {
@@ -70,129 +155,115 @@ class MainActivity : FlutterActivity() {
                         result.error("WRITE_ERR", e.message, null)
                     }
                 }
-                "getVaultStats" -> {
-                    val root = vaultDir()
-                    val total = root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-                    result.success(
-                        mapOf(
-                            "rootPath" to root.absolutePath,
-                            "totalBytes" to total,
-                        )
+                else -> result.notImplemented()
+            }
+        }
+
+        // 5. Real CameraX controls & capture straight into Vault (+ optional Album 2027)
+        MethodChannel(messenger, cameraChannel).setMethodCallHandler { call, result ->
+            val camView = CameraControllerHolder.activeView
+            when (call.method) {
+                "setZoom" -> {
+                    val z = (call.argument<Double>("zoomRatio") ?: 1.0).toFloat()
+                    camView?.setZoomRatio(z)
+                    result.success(true)
+                }
+                "setEv" -> {
+                    val ev = (call.argument<Double>("evBias") ?: 0.0).toFloat()
+                    camView?.setEvBias(ev)
+                    result.success(true)
+                }
+                "setFlash" -> {
+                    camView?.setFlash(call.argument<String>("flashMode") ?: "auto")
+                    result.success(true)
+                }
+                "setConfig" -> {
+                    val aspect = call.argument<String>("aspectRatio") ?: "4:3"
+                    val high = call.argument<Boolean>("qualityHigh") ?: true
+                    camView?.setAspectAndQuality(aspect, high)
+                    result.success(true)
+                }
+                "switchFacing" -> {
+                    camView?.switchLensFacing()
+                    result.success(true)
+                }
+                "focusAt" -> {
+                    val nx = (call.argument<Double>("nx") ?: 0.5).toFloat()
+                    val ny = (call.argument<Double>("ny") ?: 0.5).toFloat()
+                    val lock = call.argument<Boolean>("lock") ?: false
+                    camView?.focusAt(nx, ny, lock)
+                    result.success(true)
+                }
+                "restartCamera" -> {
+                    camView?.startCamera()
+                    result.success(true)
+                }
+                "capturePhoto" -> {
+                    if (camView == null) {
+                        result.error("NO_CAMERA", "Camera preview not attached", null)
+                        return@setMethodCallHandler
+                    }
+                    val photoId = call.argument<String>("photoId") ?: "ph_${System.currentTimeMillis()}"
+                    val dayKey = call.argument<String>("dayKey") ?: "2027-01-01"
+                    val mirrorToAlbum = call.argument<Boolean>("mirrorToAlbum") ?: false
+                    val parts = dayKey.split("-")
+                    val year = parts.getOrNull(0) ?: "2027"
+                    val month = parts.getOrNull(1) ?: "01"
+                    val outFile = File(vaultDir(), "originals/$year/$month/${dayKey}_${photoId}.jpg")
+                    val thumbFile = File(vaultDir(), "thumbs/$year/$month/${dayKey}_${photoId}_sm.jpg")
+
+                    camView.captureToFile(
+                        outFile = outFile,
+                        thumbFile = thumbFile,
+                        onSuccess = { meta ->
+                            if (mirrorToAlbum) {
+                                try {
+                                    mirrorToAlbum2027(outFile.name, outFile.readBytes())
+                                } catch (_: Exception) {
+                                }
+                            }
+                            mainHandler.post { result.success(meta) }
+                        },
+                        onError = { err ->
+                            mainHandler.post { result.error("CAPTURE_ERR", err, null) }
+                        },
                     )
                 }
                 else -> result.notImplemented()
             }
         }
 
-        // 3. Vault Capture + Optional MediaStore `Pictures/2027` Album Mirror
-        MethodChannel(messenger, cameraChannel).setMethodCallHandler { call, result ->
-            when (call.method) {
-                "capturePhoto" -> {
-                    try {
-                        val photoId = call.argument<String>("photoId") ?: "ph_${System.currentTimeMillis()}"
-                        val dayKey = call.argument<String>("dayKey") ?: "2027-01-01"
-                        val qualityHigh = call.argument<Boolean>("qualityHigh") ?: true
-                        val mirrorToAlbum = call.argument<Boolean>("mirrorToAlbum") ?: false
-                        val parts = dayKey.split("-")
-                        val year = parts.getOrNull(0) ?: "2027"
-                        val month = parts.getOrNull(1) ?: "01"
-
-                        val origDir = File(vaultDir(), "originals/$year/$month").apply { mkdirs() }
-                        val thumbDir = File(vaultDir(), "thumbs/$year/$month").apply { mkdirs() }
-                        val outFile = File(origDir, "${dayKey}_${photoId}.jpg")
-                        val thumbFile = File(thumbDir, "${dayKey}_${photoId}_sm.jpg")
-
-                        // Create crisp placeholder image bytes inside private vault when native CameraX session
-                        // isn't attached yet; real CameraX ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY writes directly here.
-                        val w = if (qualityHigh) 1200 else 800
-                        val h = if (qualityHigh) 1600 else 1066
-                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                        val canvas = Canvas(bmp)
-                        val paint = Paint().apply {
-                            shader = LinearGradient(
-                                0f, 0f, w.toFloat(), h.toFloat(),
-                                intArrayOf(0xFF1D2FD1.toInt(), 0xFF00A8FF.toInt(), 0xFF8445FF.toInt()),
-                                null,
-                                Shader.TileMode.CLAMP,
-                            )
-                        }
-                        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
-
-                        FileOutputStream(outFile).use { fos ->
-                            bmp.compress(Bitmap.CompressFormat.JPEG, if (qualityHigh) 95 else 82, fos)
-                        }
-                        val thumb = Bitmap.createScaledBitmap(bmp, 480, (480f * h / w).toInt(), true)
-                        FileOutputStream(thumbFile).use { fos ->
-                            thumb.compress(Bitmap.CompressFormat.JPEG, 82, fos)
-                        }
-                        bmp.recycle()
-                        thumb.recycle()
-
-                        val bytes = outFile.readBytes()
-                        val sha = sha256Hex(bytes)
-
-                        if (mirrorToAlbum) {
-                            mirrorToAlbum2027(outFile.name, bytes)
-                        }
-
-                        result.success(
-                            mapOf(
-                                "path" to outFile.absolutePath,
-                                "thumbPath" to thumbFile.absolutePath,
-                                "width" to w,
-                                "height" to h,
-                                "sizeBytes" to outFile.length(),
-                                "sha256" to sha,
-                                "iso" to 80,
-                                "shutterSpeed" to "1/160",
-                            )
-                        )
-                    } catch (e: Exception) {
-                        result.error("CAPTURE_ERR", e.message, null)
-                    }
-                }
-                else -> result.notImplemented()
-            }
-        }
-
-        // 4. Smart Daily Reminders (auto-skip today once >= 1 photo exists)
+        // 6. Dynamic customizable daily reminders
         MethodChannel(messenger, notifChannel).setMethodCallHandler { call, result ->
             when (call.method) {
-                "scheduleDailyReminders" -> {
-                    val r1Enabled = call.argument<Boolean>("r1Enabled") ?: true
-                    val r1Hour = call.argument<Int>("r1Hour") ?: 20
-                    val r1Min = call.argument<Int>("r1Minute") ?: 0
-                    val r2Enabled = call.argument<Boolean>("r2Enabled") ?: true
-                    val r2Hour = call.argument<Int>("r2Hour") ?: 22
-                    val r2Min = call.argument<Int>("r2Minute") ?: 30
+                "scheduleCustomReminders" -> {
+                    val items = call.argument<List<Map<String, Any>>>("items") ?: emptyList()
                     val skipToday = call.argument<Boolean>("skipToday") ?: false
-
-                    cancelAlarm(20271)
-                    cancelAlarm(20272)
-
-                    if (r1Enabled) {
-                        scheduleAlarm(
-                            requestCode = 20271,
-                            hour = r1Hour,
-                            minute = r1Min,
-                            skipToday = skipToday,
-                            body = "Hôm nay bạn chưa lưu khoảnh khắc nào.",
-                        )
+                    // Clear previous range of alarms
+                    for (code in 20270..20299) {
+                        cancelAlarm(code)
                     }
-                    if (r2Enabled) {
-                        scheduleAlarm(
-                            requestCode = 20272,
-                            hour = r2Hour,
-                            minute = r2Min,
-                            skipToday = skipToday,
-                            body = "Sắp hết ngày rồi, chụp nhanh 1 tấm giữ streak nhé!",
-                        )
+                    items.take(20).forEachIndexed { idx, item ->
+                        val enabled = item["enabled"] as? Boolean ?: true
+                        if (enabled) {
+                            val hour = (item["hour"] as? Number)?.toInt() ?: 20
+                            val minute = (item["minute"] as? Number)?.toInt() ?: 0
+                            val message = item["message"] as? String ?: "Lưu 1 khoảnh khắc hôm nay nhé."
+                            scheduleAlarm(
+                                requestCode = 20271 + idx,
+                                hour = hour,
+                                minute = minute,
+                                skipToday = skipToday,
+                                body = message,
+                            )
+                        }
                     }
                     result.success(true)
                 }
                 "cancelTodayReminders" -> {
-                    cancelAlarm(20271)
-                    cancelAlarm(20272)
+                    for (code in 20270..20299) {
+                        cancelAlarm(code)
+                    }
                     result.success(true)
                 }
                 else -> result.notImplemented()
@@ -200,12 +271,103 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun vaultDir(): File = File(filesDir, "vault").apply { mkdirs() }
-
-    private fun sha256Hex(bytes: ByteArray): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-        return digest.joinToString("") { "%02x".format(it) }.take(16)
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == permReqCode) {
+            pendingPermResult?.success(permissionStatusMap())
+            pendingPermResult = null
+            // Rebind CameraX immediately once CAMERA is granted
+            if (hasPerm(Manifest.permission.CAMERA)) {
+                CameraControllerHolder.activeView?.startCamera()
+            }
+        }
     }
+
+    private fun hasPerm(p: String): Boolean =
+        ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+
+    private fun permissionStatusMap(): Map<String, Boolean> {
+        val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            hasPerm(Manifest.permission.POST_NOTIFICATIONS)
+        } else true
+        return mapOf(
+            "camera" to hasPerm(Manifest.permission.CAMERA),
+            "location" to (hasPerm(Manifest.permission.ACCESS_FINE_LOCATION) ||
+                hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)),
+            "notifications" to notifOk,
+        )
+    }
+
+    private fun fetchBestLocation(): Map<String, Any?>? {
+        if (!hasPerm(Manifest.permission.ACCESS_FINE_LOCATION) &&
+            !hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)
+        ) return null
+        return try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val providers = lm.getProviders(true)
+            var best: Location? = null
+            for (p in providers) {
+                val l = lm.getLastKnownLocation(p) ?: continue
+                if (best == null || l.accuracy < best.accuracy) {
+                    best = l
+                }
+            }
+            if (best == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val targetProvider = when {
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) -> LocationManager.FUSED_PROVIDER
+                    lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+                    lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+                    else -> null
+                }
+                if (targetProvider != null) {
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    try {
+                        lm.getCurrentLocation(
+                            targetProvider,
+                            null,
+                            ContextCompat.getMainExecutor(this),
+                        ) { loc ->
+                            best = loc
+                            latch.countDown()
+                        }
+                        latch.await(2500, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            best?.let { loc ->
+                var label: String? = null
+                try {
+                    val geo = Geocoder(this, Locale.forLanguageTag("vi-VN"))
+                    @Suppress("DEPRECATION")
+                    val list = geo.getFromLocation(loc.latitude, loc.longitude, 1)
+                    val addr = list?.firstOrNull()
+                    if (addr != null) {
+                        val parts = listOfNotNull(
+                            addr.subLocality ?: addr.thoroughfare,
+                            addr.subAdminArea ?: addr.locality,
+                        ).distinct()
+                        if (parts.isNotEmpty()) label = parts.joinToString(", ")
+                    }
+                } catch (_: Exception) {
+                }
+                mapOf(
+                    "lat" to loc.latitude,
+                    "lng" to loc.longitude,
+                    "label" to (label ?: "${"%.4f".format(loc.latitude)}, ${"%.4f".format(loc.longitude)}"),
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun vaultDir(): File = File(filesDir, "vault").apply { mkdirs() }
 
     private fun mirrorToAlbum2027(fileName: String, bytes: ByteArray) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

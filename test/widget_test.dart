@@ -2,16 +2,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:duvansi/main.dart';
 
 void main() {
-  testWidgets('DUVANSI intro renders and skips to onboarding', (tester) async {
+  testWidgets('DUVANSI signature intro flies straight into Home', (tester) async {
     await tester.pumpWidget(const DuvansiApp());
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 600));
 
-    // Tap to skip intro smoothly
+    // Tap to skip signature intro straight to Home (no login/onboarding screen)
     await tester.tapAt(const Offset(200, 300));
-    await tester.pump(const Duration(milliseconds: 500));
-    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(milliseconds: 600));
 
-    expect(find.text('Tên hiển thị'), findsOneWidget);
-    expect(find.text('Username'), findsOneWidget);
+    expect(find.text('Hôm nay'), findsWidgets);
+    expect(find.text('Gần đây'), findsOneWidget);
   });
 }

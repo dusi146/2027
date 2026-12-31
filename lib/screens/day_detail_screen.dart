@@ -194,12 +194,13 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            Text('Thông số ảnh', style: Theme.of(ctx).textTheme.titleLarge),
+            Text('Thông tin ảnh', style: Theme.of(ctx).textTheme.titleLarge),
             const SizedBox(height: 14),
-            _ExifRow(label: 'Thiết bị', value: photo.deviceModel),
-            _ExifRow(label: 'Ống kính', value: '${photo.lensLabel} · ${photo.focalLengthMm}mm'),
-            _ExifRow(label: 'Phơi sáng', value: 'ISO ${photo.iso} · ${photo.shutterSpeed}s'),
-            _ExifRow(label: 'Độ phân giải', value: '${photo.width} × ${photo.height} (${photo.aspectRatio})'),
+            if (photo.locationLabel != null)
+              _ExifRow(label: 'Vị trí', value: photo.locationLabel!),
+            _ExifRow(label: 'Tiêu cự', value: '${photo.lensLabel} · ${photo.focalLengthMm}mm'),
+            _ExifRow(label: 'Phơi sáng', value: 'ISO ${photo.iso} · ${photo.shutterSpeed}'),
+            _ExifRow(label: 'Độ phân giải', value: '${photo.width} × ${photo.height}'),
             _ExifRow(label: 'Dung lượng', value: formatBytes(photo.sizeBytes)),
             _ExifRow(label: 'Thời gian', value: timeStr),
             _ExifRow(label: 'Đồng bộ', value: photo.syncState.label),
@@ -257,7 +258,11 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
                               style: Theme.of(context).textTheme.titleMedium,
                             ),
                             Text(
-                              '${safeIndex + 1}/${photos.length} ảnh · ${current.deviceModel}',
+                              current.locationLabel != null
+                                  ? '${safeIndex + 1}/${photos.length} · ${current.locationLabel}'
+                                  : '${safeIndex + 1}/${photos.length} ảnh',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: Theme.of(context).textTheme.labelSmall,
                             ),
                           ],
@@ -272,7 +277,7 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
                             borderRadius: BorderRadius.circular(DuvansiRadii.pill),
                           ),
                           child: const Text(
-                            'EXIF',
+                            'Chi tiết',
                             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                           ),
                         ),
@@ -281,7 +286,6 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
                   ),
                 ),
 
-                // Main swipeable viewer
                 Expanded(
                   child: PageView.builder(
                     controller: _pageController,
@@ -312,7 +316,6 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
                   ),
                 ),
 
-                // Thumb strip when multiple photos exist
                 if (photos.length > 1)
                   SizedBox(
                     height: 68,
@@ -347,7 +350,6 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
                     ),
                   ),
 
-                // Note & actions card
                 Container(
                   margin: const EdgeInsets.fromLTRB(18, 8, 18, 16),
                   padding: const EdgeInsets.all(18),
@@ -376,36 +378,28 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
                             ),
                           ),
                           const Spacer(),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: (current.syncState == SyncState.synced
-                                      ? DuvansiColors.mint
-                                      : DuvansiColors.amber)
-                                  .withValues(alpha: 0.16),
-                              borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+                          if (current.locationLabel != null)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.location_on_rounded,
+                                  size: 13,
+                                  color: DuvansiColors.electricBlue,
+                                ),
+                                const SizedBox(width: 2),
+                                Text(
+                                  current.locationLabel!,
+                                  style: Theme.of(context).textTheme.labelSmall,
+                                ),
+                              ],
                             ),
-                            child: Text(
-                              current.syncState.label,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: current.syncState == SyncState.synced
-                                    ? DuvansiColors.mint
-                                    : DuvansiColors.amber,
-                              ),
-                            ),
-                          ),
                         ],
                       ),
                       const SizedBox(height: 10),
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 220),
-                        child: Text(
-                          current.note.isEmpty ? 'Chưa có ghi chú cho tấm này.' : current.note,
-                          key: ValueKey('${current.photoId}_${current.note}'),
-                          style: Theme.of(context).textTheme.bodyLarge,
-                        ),
+                      Text(
+                        current.note.isEmpty ? 'Chưa có ghi chú.' : current.note,
+                        style: Theme.of(context).textTheme.bodyLarge,
                       ),
                       if (current.tags.isNotEmpty) ...[
                         const SizedBox(height: 8),
@@ -493,7 +487,7 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
                               if (!context.mounted) return;
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
-                                  content: const Text('Đã xóa ảnh khỏi nhật ký'),
+                                  content: const Text('Đã xóa ảnh'),
                                   action: SnackBarAction(
                                     label: 'Hoàn tác',
                                     textColor: DuvansiColors.litCyan,
@@ -544,7 +538,13 @@ class _ExifRow extends StatelessWidget {
         children: [
           Text(label, style: Theme.of(context).textTheme.bodyMedium),
           const Spacer(),
-          Text(value, style: Theme.of(context).textTheme.titleMedium),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
         ],
       ),
     );
