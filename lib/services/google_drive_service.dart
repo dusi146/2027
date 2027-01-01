@@ -15,6 +15,10 @@ class GoogleDriveService {
   static const String androidClientId =
       '300656989038-s38ci9qhd3rls5fj77h7pq1p5v8m6ibb.apps.googleusercontent.com';
 
+  // Web application OAuth Client ID required as serverClientId by google_sign_in 7.x on Android
+  static const String serverClientId =
+      '300656989038-dck82cha6pmsppaap6a515vtcb1igns3.apps.googleusercontent.com';
+
   static bool _initialized = false;
   static GoogleSignInAccount? _account;
 
@@ -24,7 +28,7 @@ class GoogleDriveService {
 
   static Future<void> ensureInitialized() async {
     if (_initialized || kIsWeb) return;
-    await GoogleSignIn.instance.initialize();
+    await GoogleSignIn.instance.initialize(serverClientId: serverClientId);
     _initialized = true;
     try {
       final silent = GoogleSignIn.instance.attemptLightweightAuthentication();
