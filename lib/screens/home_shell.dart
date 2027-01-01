@@ -1690,7 +1690,7 @@ class _ProfileTab extends StatelessWidget {
           ),
           const SizedBox(height: 14),
 
-          // Google Drive sync (honest clear explanation)
+          // Real Google Drive backup card
           _SettingCard(
             isDark: isDark,
             title: 'Sao lưu Google Drive',
@@ -1701,17 +1701,54 @@ class _ProfileTab extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        '${repository.pendingSyncCount} ảnh chờ sao lưu',
+                        s.driveConnected && s.driveEmail != null
+                            ? s.driveEmail!
+                            : 'Chưa liên kết Gmail',
                         style: Theme.of(context).textTheme.titleMedium,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: (repository.pendingSyncCount == 0
+                                ? DuvansiColors.mint
+                                : DuvansiColors.amber)
+                            .withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        repository.pendingSyncCount == 0
+                            ? 'Đã đủ'
+                            : '${repository.pendingSyncCount} chờ',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: repository.pendingSyncCount == 0
+                              ? DuvansiColors.mint
+                              : DuvansiColors.amber,
+                        ),
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Ảnh luôn được lưu offline trên máy trước. Khi bật Google Drive thật (cần OAuth Client ID từ Google Cloud), app sẽ tự tải bản sao vào thư mục 2027_Backup/ trên Drive cá nhân của bạn.',
+                  'Tự tải bản sao ảnh & ghi chú vào thư mục 2027_Backup/ trên Google Drive cá nhân.',
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
+                if (repository.lastSyncError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    repository.lastSyncError!,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: DuvansiColors.coral,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -1722,6 +1759,93 @@ class _ProfileTab extends StatelessWidget {
                       activeTrackColor: vibe.primary,
                       onChanged: (v) => repository.updateSettings(s.copyWith(wifiOnlySync: v)),
                     ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: BouncyPress(
+                        onTap: repository.syncing
+                            ? null
+                            : () async {
+                                if (!s.driveConnected) {
+                                  final ok = await repository.connectGoogleDrive();
+                                  if (!ok) {
+                                    if (context.mounted && repository.lastSyncError != null) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text(repository.lastSyncError!)),
+                                      );
+                                    }
+                                    return;
+                                  }
+                                }
+                                final uploaded = await repository.triggerDriveSync();
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        repository.lastSyncError ??
+                                            (uploaded > 0
+                                                ? 'Đã sao lưu $uploaded ảnh lên 2027_Backup/'
+                                                : 'Mọi ảnh đã có trên Drive'),
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                        child: Container(
+                          height: 46,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(colors: [vibe.primary, vibe.secondary]),
+                            borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+                          ),
+                          child: Center(
+                            child: repository.syncing
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : Text(
+                                    s.driveConnected ? 'Sao lưu ngay' : 'Liên kết Google Drive',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (s.driveConnected) ...[
+                      const SizedBox(width: 8),
+                      BouncyPress(
+                        onTap: repository.syncing
+                            ? null
+                            : () => repository.disconnectGoogleDrive(),
+                        child: Container(
+                          height: 46,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          decoration: BoxDecoration(
+                            color: DuvansiColors.coral.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+                          ),
+                          child: const Center(
+                            child: Text(
+                              'Ngắt',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: DuvansiColors.coral,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ],

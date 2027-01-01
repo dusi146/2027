@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import '../models/journal_models.dart';
+import 'google_drive_service.dart';
 import 'native_bridge.dart';
 
 class JournalRepository extends ChangeNotifier {
@@ -17,6 +18,7 @@ class JournalRepository extends ChangeNotifier {
   final List<PhotoItem> _photos = [];
   bool _initialized = false;
   bool _syncing = false;
+  String? _lastSyncError;
 
   UserProfile get profile => _profile;
   AppSettings get settings => _settings;
@@ -25,6 +27,7 @@ class JournalRepository extends ChangeNotifier {
   bool get hasMissingPermissions => _permissions.values.any((ok) => !ok);
   bool get initialized => _initialized;
   bool get syncing => _syncing;
+  String? get lastSyncError => _lastSyncError;
 
   String get todayKey => formatDayKey(DateTime.now());
 
@@ -383,26 +386,129 @@ class JournalRepository extends ChangeNotifier {
     await _persist();
   }
 
+  Future<bool> connectGoogleDrive() async {
+    _lastSyncError = null;
+    notifyListeners();
+    try {
+      final account = await GoogleDriveService.signInInteractive();
+      if (account == null) {
+        _lastSyncError = 'Đã hủy đăng nhập Google.';
+        notifyListeners();
+        return false;
+      }
+      _settings = _settings.copyWith(
+        driveConnected: true,
+        driveEmail: account.email,
+      );
+      await _persist();
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _lastSyncError = 'Không đăng nhập được Google: $e';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<void> disconnectGoogleDrive() async {
+    await GoogleDriveService.signOut();
+    _lastSyncError = null;
+    _settings = AppSettings(
+      storageMode: _settings.storageMode,
+      themeModeIndex: _settings.themeModeIndex,
+      reminders: _settings.reminders,
+      saveLocation: _settings.saveLocation,
+      driveConnected: false,
+      driveEmail: null,
+      wifiOnlySync: _settings.wifiOnlySync,
+      defaultQualityHigh: _settings.defaultQualityHigh,
+      gridEnabled: _settings.gridEnabled,
+      lastSyncUtc: _settings.lastSyncUtc,
+      permissionsPrompted: _settings.permissionsPrompted,
+    );
+    notifyListeners();
+    await _persist();
+  }
+
   Future<int> triggerDriveSync() async {
     if (_syncing) return 0;
     _syncing = true;
+    _lastSyncError = null;
     notifyListeners();
-    await Future.delayed(const Duration(milliseconds: 800));
-    var count = 0;
-    for (var i = 0; i < _photos.length; i++) {
-      if (!_photos[i].isDeleted && _photos[i].syncState != SyncState.synced) {
-        _photos[i] = _photos[i].copyWith(
-          syncState: SyncState.synced,
-          driveFileId: 'drv_${_photos[i].photoId}',
-        );
-        count++;
+
+    try {
+      await GoogleDriveService.ensureInitialized();
+      if (!GoogleDriveService.isSignedIn) {
+        final acc = await GoogleDriveService.signInInteractive();
+        if (acc == null) {
+          _lastSyncError = 'Cần đăng nhập Google trước khi sao lưu.';
+          return 0;
+        }
+        _settings = _settings.copyWith(driveConnected: true, driveEmail: acc.email);
       }
+
+      final headers = await GoogleDriveService.getAuthHeaders(prompt: true);
+      if (headers == null) {
+        _lastSyncError = 'Chưa được cấp quyền Google Drive.';
+        return 0;
+      }
+
+      final folders = await GoogleDriveService.ensureBackupFolders(headers);
+      if (folders == null) {
+        _lastSyncError = 'Không tạo được thư mục 2027_Backup trên Drive.';
+        return 0;
+      }
+      final (rootId, photosFolderId) = folders;
+
+      var uploadedCount = 0;
+      for (var i = 0; i < _photos.length; i++) {
+        final p = _photos[i];
+        if (p.isDeleted || p.syncState == SyncState.synced) continue;
+        final path = p.localPath;
+        if (path == null || path.isEmpty) continue;
+
+        final fileId = await GoogleDriveService.uploadPhotoBytes(
+          localPath: path,
+          fileName: '${p.photoId}.jpg',
+          photosFolderId: photosFolderId,
+          headers: headers,
+          existingFileId: p.driveFileId,
+        );
+        if (fileId != null) {
+          _photos[i] = p.copyWith(
+            syncState: SyncState.synced,
+            driveFileId: fileId,
+          );
+          uploadedCount++;
+          notifyListeners();
+        } else {
+          _photos[i] = p.copyWith(syncState: SyncState.failed);
+        }
+      }
+
+      final manifestJson = jsonEncode({
+        'schemaVersion': 2,
+        'profile': _profile.toJson(),
+        'settings': _settings.toJson(),
+        'days': _days.map((k, v) => MapEntry(k, v.toJson())),
+        'photos': _photos.map((p) => p.toJson()).toList(),
+      });
+      await GoogleDriveService.uploadManifestJson(
+        jsonPayload: manifestJson,
+        rootFolderId: rootId,
+        headers: headers,
+      );
+
+      _settings = _settings.copyWith(lastSyncUtc: DateTime.now().toUtc());
+      await _persist();
+      return uploadedCount;
+    } catch (e) {
+      _lastSyncError = 'Lỗi sao lưu Drive: $e';
+      return 0;
+    } finally {
+      _syncing = false;
+      notifyListeners();
     }
-    _settings = _settings.copyWith(lastSyncUtc: DateTime.now().toUtc());
-    _syncing = false;
-    notifyListeners();
-    await _persist();
-    return count;
   }
 
   Future<void> _syncReminderSchedule() async {
