@@ -24,7 +24,10 @@ class JournalRepository extends ChangeNotifier {
   AppSettings get settings => _settings;
   DeviceProfile get deviceProfile => _deviceProfile;
   Map<String, bool> get permissions => _permissions;
-  bool get hasMissingPermissions => _permissions.values.any((ok) => !ok);
+  bool get hasMissingPermissions =>
+      !(_permissions['camera'] ?? false) ||
+      !(_permissions['location'] ?? false) ||
+      !(_permissions['notifications'] ?? false);
   bool get initialized => _initialized;
   bool get syncing => _syncing;
   String? get lastSyncError => _lastSyncError;
@@ -215,7 +218,41 @@ class JournalRepository extends ChangeNotifier {
     await updateSettings(_settings.copyWith(reminders: list));
   }
 
-  /// Captures a real photo via CameraX into the private vault and attaches GPS location.
+  /// Vietnamese diacritics-insensitive search across notes, tags, locations, moods, filters & dates.
+  List<PhotoItem> searchPhotos(
+    String query, {
+    String mediaFilter = 'all', // 'all', 'photo', 'live', 'video'
+    MoodType? moodFilter,
+  }) {
+    final q = foldVietnamese(query);
+    return activePhotos.where((p) {
+      if (mediaFilter == 'photo' && (p.isVideo || p.isLivePhoto)) return false;
+      if (mediaFilter == 'live' && !p.isLivePhoto) return false;
+      if (mediaFilter == 'video' && !p.isVideo) return false;
+      if (moodFilter != null && p.mood != moodFilter) return false;
+      if (q.isEmpty) return true;
+
+      final dt = p.capturedAtUtc.toLocal();
+      final filterPreset = CameraFilterPreset.byId(p.filterId);
+      final haystack = foldVietnamese([
+        p.note,
+        p.tags.join(' '),
+        p.locationLabel ?? '',
+        p.mood.label,
+        filterPreset.label,
+        filterPreset.badge ?? '',
+        p.lensLabel,
+        p.dayKey,
+        '${dt.day}/${dt.month}/${dt.year}',
+        '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}',
+        if (p.isVideo) 'video quay clip',
+        if (p.isLivePhoto) 'live dong motion',
+      ].join(' '));
+      return q.split(RegExp(r'\s+')).every((tok) => tok.isEmpty || haystack.contains(tok));
+    }).toList();
+  }
+
+  /// Captures a real photo (optionally Live/Motion photo) into the private vault and attaches GPS.
   Future<PhotoItem?> captureTodayPhoto({
     required LensPreset lens,
     required String aspectRatio,
@@ -226,6 +263,7 @@ class JournalRepository extends ChangeNotifier {
     required MoodType mood,
     required List<String> tags,
     required bool setAsCover,
+    bool livePhoto = false,
   }) async {
     final now = DateTime.now();
     final dk = formatDayKey(now);
@@ -240,6 +278,7 @@ class JournalRepository extends ChangeNotifier {
       dayKey: dk,
       filterId: filterId,
       mirrorToAlbum: _settings.storageMode == StorageMode.vaultAndAlbum,
+      livePhoto: livePhoto,
     );
     if (!kIsWeb && native == null) {
       return null;
@@ -254,6 +293,8 @@ class JournalRepository extends ChangeNotifier {
       (0xFF8445FF, 0xFFFFA1E6),
     ];
     final pair = palette[math.Random().nextInt(palette.length)];
+    final livePath = native?['liveVideoPath'] as String?;
+    final hasLive = livePath != null && livePath.isNotEmpty;
 
     final photo = PhotoItem(
       photoId: photoId,
@@ -281,14 +322,79 @@ class JournalRepository extends ChangeNotifier {
       gradientA: pair.$1,
       gradientB: pair.$2,
       syncState: SyncState.pending,
+      filterId: filterId,
+      isLivePhoto: hasLive,
+      liveVideoPath: hasLive ? livePath : null,
     );
 
+    await _appendCapturedItem(photo, dk, now, note, mood, tags, setAsCover);
+    return photo;
+  }
+
+  /// Persists a freshly recorded video clip from the native camera into the private vault.
+  Future<PhotoItem?> saveRecordedVideo({
+    required String videoId,
+    required String dayKey,
+    required Map<String, dynamic> native,
+    required LensPreset lens,
+    required String aspectRatio,
+    required bool qualityHigh,
+    required double evBias,
+    required String filterId,
+    required bool setAsCover,
+  }) async {
+    final now = DateTime.now();
+    final loc = _settings.saveLocation
+        ? await DuvansiNativeBridge.getCurrentLocation()
+        : null;
+    final videoPath = native['path'] as String?;
+    final thumbPath = native['thumbPath'] as String?;
+    final item = PhotoItem(
+      photoId: videoId,
+      dayKey: dayKey,
+      capturedAtUtc: now.toUtc(),
+      mood: MoodType.happy,
+      aspectRatio: aspectRatio,
+      qualityHigh: qualityHigh,
+      localPath: thumbPath ?? videoPath,
+      thumbPath: thumbPath,
+      width: (native['width'] as num?)?.toInt() ?? 1080,
+      height: (native['height'] as num?)?.toInt() ?? 1920,
+      sizeBytes: (native['sizeBytes'] as num?)?.toInt() ?? 0,
+      sha256: (native['sha256'] as String?) ?? '',
+      lensLabel: lens.label,
+      focalLengthMm: lens.focalLengthMm,
+      evBias: evBias,
+      latitude: (loc?['lat'] as num?)?.toDouble(),
+      longitude: (loc?['lng'] as num?)?.toDouble(),
+      locationLabel: loc?['label'] as String?,
+      gradientA: 0xFFFF5E8A,
+      gradientB: 0xFF8445FF,
+      syncState: SyncState.pending,
+      filterId: filterId,
+      isVideo: true,
+      videoPath: videoPath,
+      durationMs: (native['durationMs'] as num?)?.toInt() ?? 0,
+    );
+    await _appendCapturedItem(item, dayKey, now, '', MoodType.happy, const [], setAsCover);
+    return item;
+  }
+
+  Future<void> _appendCapturedItem(
+    PhotoItem photo,
+    String dk,
+    DateTime now,
+    String note,
+    MoodType mood,
+    List<String> tags,
+    bool setAsCover,
+  ) async {
     _photos.add(photo);
     final existing = _days[dk];
     if (existing == null) {
       _days[dk] = DayEntry(
         dayKey: dk,
-        coverPhotoId: photoId,
+        coverPhotoId: photo.photoId,
         dailyNote: note.trim(),
         mood: mood,
         tags: tags,
@@ -296,7 +402,7 @@ class JournalRepository extends ChangeNotifier {
       );
     } else {
       _days[dk] = existing.copyWith(
-        coverPhotoId: setAsCover ? photoId : existing.coverPhotoId,
+        coverPhotoId: setAsCover ? photo.photoId : existing.coverPhotoId,
         dailyNote: note.trim().isNotEmpty ? note.trim() : existing.dailyNote,
         mood: mood,
         tags: {...existing.tags, ...tags}.toList(),
@@ -307,7 +413,6 @@ class JournalRepository extends ChangeNotifier {
     notifyListeners();
     await _persist();
     await DuvansiNativeBridge.cancelTodayReminders();
-    return photo;
   }
 
   Future<void> setCoverPhoto(String dayKey, String photoId) async {

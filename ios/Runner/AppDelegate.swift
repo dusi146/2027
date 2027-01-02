@@ -4,6 +4,8 @@ import CoreLocation
 import CryptoKit
 import Flutter
 import ImageIO
+import Metal
+import MetalKit
 import Photos
 import PhotosUI
 import UIKit
@@ -19,7 +21,7 @@ import UserNotifications
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     UNUserNotificationCenter.current().delegate = self
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    return super.application(application, didFinishLaunchingWithOptions launchOptions)
   }
 
   // Show notification banners even when app is in foreground (useful for "Thử ngay")
@@ -36,8 +38,9 @@ import UserNotifications
     let registrar = engineBridge.applicationRegistrar
     let messenger = registrar.messenger()
 
-    // Register real AVFoundation camera PlatformView
+    // Register GPU-filtered AVFoundation camera PlatformView & inline native Video/Live player
     registrar.register(DuvansiCameraViewFactory(), withId: "com.duvansi.app/camera_view")
+    registrar.register(DuvansiVideoPlayerFactory(messenger: messenger), withId: "com.duvansi.app/video_view")
 
     // 1. Device Capability Detection (silent under-the-hood optimization)
     let deviceChannel = FlutterMethodChannel(name: "com.duvansi.app/device", binaryMessenger: messenger)
@@ -63,11 +66,13 @@ import UserNotifications
         self.fetchPermissionStatus { map in result(map) }
       case "requestAll":
         AVCaptureDevice.requestAccess(for: .video) { _ in
-          self.locationHelper.requestAuthorization {
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
-              DispatchQueue.main.async {
-                CameraViewHolder.activeView?.configureAndStart()
-                self.fetchPermissionStatus { map in result(map) }
+          AVCaptureDevice.requestAccess(for: .audio) { _ in
+            self.locationHelper.requestAuthorization {
+              UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
+                DispatchQueue.main.async {
+                  CameraViewHolder.activeView?.configureAndStart()
+                  self.fetchPermissionStatus { map in result(map) }
+                }
               }
             }
           }
@@ -80,6 +85,13 @@ import UserNotifications
           AVCaptureDevice.requestAccess(for: .video) { _ in
             DispatchQueue.main.async {
               CameraViewHolder.activeView?.configureAndStart()
+              self.fetchPermissionStatus { map in result(map) }
+            }
+          }
+        case "microphone":
+          AVCaptureDevice.requestAccess(for: .audio) { _ in
+            DispatchQueue.main.async {
+              CameraViewHolder.activeView?.ensureAudioInputIfAuthorized()
               self.fetchPermissionStatus { map in result(map) }
             }
           }
@@ -159,7 +171,7 @@ import UserNotifications
       }
     }
 
-    // 5. Real AVFoundation Camera controls & capture
+    // 5. Real AVFoundation Camera controls, GPU live filters, Live Photo & Video capture
     let cameraChannel = FlutterMethodChannel(name: "com.duvansi.app/camera", binaryMessenger: messenger)
     cameraChannel.setMethodCallHandler { call, result in
       let camView = CameraViewHolder.activeView
@@ -175,6 +187,15 @@ import UserNotifications
         result(true)
       case "setFlash":
         camView?.setFlash(args?["flashMode"] as? String ?? "auto")
+        result(true)
+      case "setFilter":
+        camView?.setFilter(args?["filterId"] as? String ?? "original")
+        result(true)
+      case "setLivePhoto":
+        camView?.setLivePhoto(args?["enabled"] as? Bool ?? false)
+        result(true)
+      case "setMode":
+        camView?.setMode(args?["mode"] as? String ?? "photo")
         result(true)
       case "setConfig":
         let aspect = args?["aspectRatio"] as? String ?? "4:3"
@@ -202,20 +223,24 @@ import UserNotifications
         let dayKey = args?["dayKey"] as? String ?? "2027-01-01"
         let filterId = args?["filterId"] as? String ?? "original"
         let mirrorToAlbum = args?["mirrorToAlbum"] as? Bool ?? false
+        let livePhoto = args?["livePhoto"] as? Bool ?? false
         let parts = dayKey.split(separator: "-")
         let year = parts.count > 0 ? String(parts[0]) : "2027"
         let month = parts.count > 1 ? String(parts[1]) : "01"
 
         let origURL = Self.vaultRoot().appendingPathComponent("originals/\(year)/\(month)/\(dayKey)_\(photoId).jpg")
         let thumbURL = Self.vaultRoot().appendingPathComponent("thumbs/\(year)/\(month)/\(dayKey)_\(photoId)_sm.jpg")
+        let liveMovURL = Self.vaultRoot().appendingPathComponent("originals/\(year)/\(month)/\(dayKey)_\(photoId)_live.mov")
 
         camView.capturePhoto(
           to: origURL,
           thumbURL: thumbURL,
+          liveMovURL: livePhoto ? liveMovURL : nil,
           filterId: filterId,
           onSuccess: { meta in
             if mirrorToAlbum {
-              Self.mirrorToAlbum2027(imageURL: origURL)
+              let paired = (meta["liveVideoPath"] as? String).map { URL(fileURLWithPath: $0) }
+              Self.mirrorToAlbum2027(imageURL: origURL, liveVideoURL: paired)
             }
             DispatchQueue.main.async { result(meta) }
           },
@@ -225,6 +250,35 @@ import UserNotifications
             }
           }
         )
+      case "startVideoRecording":
+        guard let camView = camView else {
+          result(false)
+          return
+        }
+        let videoId = args?["videoId"] as? String ?? "vid_\(Int(Date().timeIntervalSince1970 * 1000))"
+        let dayKey = args?["dayKey"] as? String ?? "2027-01-01"
+        let filterId = args?["filterId"] as? String ?? "original"
+        let mirrorToAlbum = args?["mirrorToAlbum"] as? Bool ?? false
+        let parts = dayKey.split(separator: "-")
+        let year = parts.count > 0 ? String(parts[0]) : "2027"
+        let month = parts.count > 1 ? String(parts[1]) : "01"
+        let videoURL = Self.vaultRoot().appendingPathComponent("originals/\(year)/\(month)/\(dayKey)_\(videoId).mov")
+        let thumbURL = Self.vaultRoot().appendingPathComponent("thumbs/\(year)/\(month)/\(dayKey)_\(videoId)_sm.jpg")
+        let ok = camView.startVideoRecording(
+          to: videoURL,
+          thumbURL: thumbURL,
+          filterId: filterId,
+          mirrorToAlbum: mirrorToAlbum
+        )
+        result(ok)
+      case "stopVideoRecording":
+        guard let camView = camView else {
+          result(nil)
+          return
+        }
+        camView.stopVideoRecording { meta in
+          DispatchQueue.main.async { result(meta) }
+        }
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -268,6 +322,7 @@ import UserNotifications
 
   private func fetchPermissionStatus(completion: @escaping ([String: Bool]) -> Void) {
     let camOk = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+    let micOk = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
     let locStatus = locationHelper.currentStatus()
     let locOk = locStatus == .authorizedWhenInUse || locStatus == .authorizedAlways
     UNUserNotificationCenter.current().getNotificationSettings { settings in
@@ -275,6 +330,7 @@ import UserNotifications
       DispatchQueue.main.async {
         completion([
           "camera": camOk,
+          "microphone": micOk,
           "location": locOk,
           "notifications": notifOk,
         ])
@@ -333,7 +389,6 @@ import UserNotifications
       content.sound = .default
 
       if skipToday {
-        // Schedule tomorrow at hour:minute once, plus a separate daily repeating trigger starting day after tomorrow
         if let tomorrow = cal.date(byAdding: .day, value: 1, to: now) {
           var comps = cal.dateComponents([.year, .month, .day], from: tomorrow)
           comps.hour = hour
@@ -362,9 +417,8 @@ import UserNotifications
     rescheduleReminders(center: center, items: items, skipToday: skipToday)
   }
 
-  /// Mirrors a captured vault photo into custom Photos album `2027` when user opts in.
-  /// Note: Apple iOS always keeps PHAsset items visible in Recents as well.
-  static func mirrorToAlbum2027(imageURL: URL) {
+  /// Mirrors a captured vault photo (and optional Live Photo paired video) into album `2027`.
+  static func mirrorToAlbum2027(imageURL: URL, liveVideoURL: URL? = nil) {
     PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
       guard status == .authorized || status == .limited else { return }
       let fetchOptions = PHFetchOptions()
@@ -372,24 +426,143 @@ import UserNotifications
       let existing = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: fetchOptions)
 
       PHPhotoLibrary.shared().performChanges({
-        let assetReq = PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: imageURL)
+        let placeholder: PHObjectPlaceholder?
+        if let liveURL = liveVideoURL, FileManager.default.fileExists(atPath: liveURL.path) {
+          let creation = PHAssetCreationRequest.forAsset()
+          creation.addResource(with: .photo, fileURL: imageURL, options: nil)
+          creation.addResource(with: .pairedVideo, fileURL: liveURL, options: nil)
+          placeholder = creation.placeholderForCreatedAsset
+        } else {
+          placeholder = PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: imageURL)?.placeholderForCreatedAsset
+        }
+        guard let ph = placeholder else { return }
         if let collection = existing.firstObject {
-          let req = PHAssetCollectionChangeRequest(for: collection)
-          if let placeholder = assetReq?.placeholderForCreatedAsset {
-            req?.addAssets([placeholder] as NSArray)
-          }
+          PHAssetCollectionChangeRequest(for: collection)?.addAssets([ph] as NSArray)
         } else {
           let createAlbum = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: "2027")
-          if let placeholder = assetReq?.placeholderForCreatedAsset {
-            createAlbum.addAssets([placeholder] as NSArray)
-          }
+          createAlbum.addAssets([ph] as NSArray)
+        }
+      }, completionHandler: nil)
+    }
+  }
+
+  static func mirrorVideoToAlbum2027(videoURL: URL) {
+    guard FileManager.default.fileExists(atPath: videoURL.path) else { return }
+    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+      guard status == .authorized || status == .limited else { return }
+      let fetchOptions = PHFetchOptions()
+      fetchOptions.predicate = NSPredicate(format: "title = %@", "2027")
+      let existing = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: fetchOptions)
+
+      PHPhotoLibrary.shared().performChanges({
+        guard let ph = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: videoURL)?.placeholderForCreatedAsset else {
+          return
+        }
+        if let collection = existing.firstObject {
+          PHAssetCollectionChangeRequest(for: collection)?.addAssets([ph] as NSArray)
+        } else {
+          let createAlbum = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: "2027")
+          createAlbum.addAssets([ph] as NSArray)
         }
       }, completionHandler: nil)
     }
   }
 }
 
-// MARK: - Native AVFoundation Camera View (optimized for iPhone 14 Pro Max triple camera)
+// MARK: - Shared Fujifilm & Film CoreImage Filter Pipeline (exact 1:1 with Dart & Android)
+
+enum DuvansiFilters {
+  static func apply(to ciIn: CIImage, filterId: String) -> CIImage {
+    guard filterId != "original" else { return ciIn }
+    guard let filter = CIFilter(name: "CIColorMatrix") else { return ciIn }
+    filter.setValue(ciIn, forKey: kCIInputImageKey)
+
+    func vec(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat = 0) -> CIVector {
+      return CIVector(x: a, y: b, z: c, w: d)
+    }
+    func bias(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CIVector {
+      return CIVector(x: r / 255.0, y: g / 255.0, z: b / 255.0, w: 0)
+    }
+
+    switch filterId {
+    case "fuji_classic_chrome":
+      filter.setValue(vec(0.92, 0.14, -0.02), forKey: "inputRVector")
+      filter.setValue(vec(0.04, 0.90, 0.06), forKey: "inputGVector")
+      filter.setValue(vec(-0.02, 0.12, 0.86), forKey: "inputBVector")
+      filter.setValue(bias(4, 2, 8), forKey: "inputBiasVector")
+    case "fuji_velvia":
+      filter.setValue(vec(1.26, -0.08, -0.04), forKey: "inputRVector")
+      filter.setValue(vec(-0.06, 1.24, -0.04), forKey: "inputGVector")
+      filter.setValue(vec(-0.04, -0.06, 1.28), forKey: "inputBVector")
+      filter.setValue(bias(-10, -8, -6), forKey: "inputBiasVector")
+    case "fuji_provia":
+      filter.setValue(vec(1.08, -0.02, 0.00), forKey: "inputRVector")
+      filter.setValue(vec(-0.01, 1.07, 0.01), forKey: "inputGVector")
+      filter.setValue(vec(0.00, 0.02, 1.09), forKey: "inputBVector")
+      filter.setValue(bias(2, 2, 4), forKey: "inputBiasVector")
+    case "fuji_classic_neg":
+      filter.setValue(vec(1.14, 0.06, -0.06), forKey: "inputRVector")
+      filter.setValue(vec(-0.02, 1.00, 0.08), forKey: "inputGVector")
+      filter.setValue(vec(-0.08, 0.14, 0.90), forKey: "inputBVector")
+      filter.setValue(bias(2, -2, 6), forKey: "inputBiasVector")
+    case "fuji_astia":
+      filter.setValue(vec(1.10, 0.03, 0.00), forKey: "inputRVector")
+      filter.setValue(vec(0.02, 1.04, 0.02), forKey: "inputGVector")
+      filter.setValue(vec(0.02, 0.04, 1.04), forKey: "inputBVector")
+      filter.setValue(bias(8, 6, 6), forKey: "inputBiasVector")
+    case "fuji_eterna":
+      filter.setValue(vec(0.82, 0.14, 0.06), forKey: "inputRVector")
+      filter.setValue(vec(0.06, 0.86, 0.10), forKey: "inputGVector")
+      filter.setValue(vec(0.04, 0.12, 0.88), forKey: "inputBVector")
+      filter.setValue(bias(10, 12, 16), forKey: "inputBiasVector")
+    case "fuji_acros":
+      filter.setValue(vec(0.38, 0.68, 0.10), forKey: "inputRVector")
+      filter.setValue(vec(0.38, 0.68, 0.10), forKey: "inputGVector")
+      filter.setValue(vec(0.38, 0.68, 0.10), forKey: "inputBVector")
+      filter.setValue(bias(-14, -14, -14), forKey: "inputBiasVector")
+    case "fuji_nostalgic_neg":
+      filter.setValue(vec(1.14, 0.10, -0.02), forKey: "inputRVector")
+      filter.setValue(vec(0.04, 0.96, 0.02), forKey: "inputGVector")
+      filter.setValue(vec(-0.04, 0.06, 0.82), forKey: "inputBVector")
+      filter.setValue(bias(10, 6, 2), forKey: "inputBiasVector")
+    case "kodak_gold":
+      filter.setValue(vec(1.16, 0.08, 0.00), forKey: "inputRVector")
+      filter.setValue(vec(0.04, 1.06, -0.02), forKey: "inputGVector")
+      filter.setValue(vec(-0.02, 0.04, 0.80), forKey: "inputBVector")
+      filter.setValue(bias(8, 4, -8), forKey: "inputBiasVector")
+    case "warm":
+      filter.setValue(vec(1.12, 0.04, 0), forKey: "inputRVector")
+      filter.setValue(vec(0.02, 1.04, 0), forKey: "inputGVector")
+      filter.setValue(vec(0, 0, 0.88), forKey: "inputBVector")
+      filter.setValue(bias(12, 6, -6), forKey: "inputBiasVector")
+    case "mono":
+      filter.setValue(vec(0.33, 0.59, 0.11), forKey: "inputRVector")
+      filter.setValue(vec(0.33, 0.59, 0.11), forKey: "inputGVector")
+      filter.setValue(vec(0.33, 0.59, 0.11), forKey: "inputBVector")
+      filter.setValue(bias(6, 6, 6), forKey: "inputBiasVector")
+    case "cool":
+      filter.setValue(vec(0.90, 0, 0.04), forKey: "inputRVector")
+      filter.setValue(vec(0, 1.02, 0.06), forKey: "inputGVector")
+      filter.setValue(vec(0, 0.06, 1.14), forKey: "inputBVector")
+      filter.setValue(bias(-4, 4, 12), forKey: "inputBiasVector")
+    case "vintage":
+      filter.setValue(vec(0.95, 0.12, 0.05), forKey: "inputRVector")
+      filter.setValue(vec(0.06, 0.90, 0.04), forKey: "inputGVector")
+      filter.setValue(vec(0.02, 0.08, 0.78), forKey: "inputBVector")
+      filter.setValue(bias(18, 14, 10), forKey: "inputBiasVector")
+    case "rosy":
+      filter.setValue(vec(1.12, 0.04, 0.06), forKey: "inputRVector")
+      filter.setValue(vec(0, 0.96, 0.04), forKey: "inputGVector")
+      filter.setValue(vec(0.04, 0, 1.08), forKey: "inputBVector")
+      filter.setValue(bias(10, 4, 10), forKey: "inputBiasVector")
+    default:
+      return ciIn
+    }
+    return filter.outputImage ?? ciIn
+  }
+}
+
+// MARK: - Native AVFoundation Camera View (GPU Metal live filters + Live Photo + Video + 10x zoom)
 
 final class CameraViewHolder {
   static weak var activeView: DuvansiCameraView?
@@ -413,44 +586,124 @@ final class DuvansiCameraViewFactory: NSObject, FlutterPlatformViewFactory {
 
 final class CameraContainerView: UIView {
   var previewLayer: AVCaptureVideoPreviewLayer?
+  var metalView: MTKView?
+  private let sizeLock = NSLock()
+  private var _cachedDrawableSize: CGSize = .zero
+
+  var cachedDrawableSize: CGSize {
+    sizeLock.lock()
+    defer { sizeLock.unlock() }
+    return _cachedDrawableSize
+  }
 
   override func layoutSubviews() {
     super.layoutSubviews()
     previewLayer?.frame = bounds
+    metalView?.frame = bounds
+    if let mtk = metalView {
+      let ds = mtk.drawableSize
+      sizeLock.lock()
+      _cachedDrawableSize = ds
+      sizeLock.unlock()
+    }
   }
 }
 
-final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCaptureDelegate {
+final class DuvansiCameraView: NSObject, FlutterPlatformView,
+  AVCapturePhotoCaptureDelegate,
+  AVCaptureVideoDataOutputSampleBufferDelegate,
+  AVCaptureFileOutputRecordingDelegate {
   private let container: CameraContainerView
   private let session = AVCaptureSession()
   private let photoOutput = AVCapturePhotoOutput()
+  private let videoDataOutput = AVCaptureVideoDataOutput()
+  private let movieOutput = AVCaptureMovieFileOutput()
   private let sessionQueue = DispatchQueue(label: "com.duvansi.camera.session")
-  private let ciContext = CIContext()
+  private let videoQueue = DispatchQueue(label: "com.duvansi.camera.video")
+
+  private let metalDevice: MTLDevice?
+  private let commandQueue: MTLCommandQueue?
+  private let ciContext: CIContext
 
   private var currentDevice: AVCaptureDevice?
   private var currentInput: AVCaptureDeviceInput?
+  private var audioInput: AVCaptureDeviceInput?
   private var position: AVCaptureDevice.Position = .back
   private var flashMode: AVCaptureDevice.FlashMode = .auto
   private var qualityHigh = true
   private var pendingZoom: CGFloat = 1.0
+  private var activeMode: String = "photo"
+  private var livePhotoEnabled = false
   private var isConfigured = false
 
+  private let filterLock = NSLock()
+  private var _activeFilterId: String = "original"
+  private var activeFilterId: String {
+    get {
+      filterLock.lock()
+      defer { filterLock.unlock() }
+      return _activeFilterId
+    }
+    set {
+      filterLock.lock()
+      _activeFilterId = newValue
+      filterLock.unlock()
+    }
+  }
+
+  // Photo + Live Photo coordination
+  private let captureLock = NSLock()
   private var pendingOrigURL: URL?
   private var pendingThumbURL: URL?
+  private var pendingLiveMovURL: URL?
   private var pendingFilterId: String = "original"
+  private var pendingMirrorLive = false
+  private var expectingLiveMovie = false
+  private var photoStillDone = false
+  private var liveMovieDone = false
+  private var assembledMeta: [String: Any]?
   private var onCaptureSuccess: (([String: Any]) -> Void)?
   private var onCaptureError: ((String) -> Void)?
 
+  // Video recording state
+  private var pendingVideoURL: URL?
+  private var pendingVideoThumbURL: URL?
+  private var pendingVideoFilterId: String = "original"
+  private var pendingVideoMirror = false
+  private var videoStartTime: Date?
+  private var onVideoStopCallback: (([String: Any]?) -> Void)?
+
   init(frame: CGRect) {
     self.container = CameraContainerView(frame: frame)
+    let dev = MTLCreateSystemDefaultDevice()
+    self.metalDevice = dev
+    self.commandQueue = dev?.makeCommandQueue()
+    if let dev = dev {
+      self.ciContext = CIContext(mtlDevice: dev, options: [.cacheIntermediates: false])
+    } else {
+      self.ciContext = CIContext()
+    }
     super.init()
     self.container.backgroundColor = .black
 
-    let previewLayer = AVCaptureVideoPreviewLayer(session: session)
-    previewLayer.videoGravity = .resizeAspectFill
-    previewLayer.frame = container.bounds
-    container.layer.addSublayer(previewLayer)
-    container.previewLayer = previewLayer
+    if let dev = dev {
+      let mtk = MTKView(frame: container.bounds, device: dev)
+      mtk.framebufferOnly = false
+      mtk.isPaused = true
+      mtk.enableSetNeedsDisplay = false
+      mtk.colorPixelFormat = .bgra8Unorm
+      mtk.backgroundColor = .black
+      mtk.contentMode = .scaleAspectFill
+      mtk.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      container.addSubview(mtk)
+      container.metalView = mtk
+    } else {
+      let previewLayer = AVCaptureVideoPreviewLayer(session: session)
+      previewLayer.videoGravity = .resizeAspectFill
+      previewLayer.frame = container.bounds
+      container.layer.addSublayer(previewLayer)
+      container.previewLayer = previewLayer
+    }
 
     configureAndStart()
   }
@@ -471,9 +724,7 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
       }
       self.session.beginConfiguration()
       self.session.sessionPreset = .photo
-      if self.session.automaticallyConfiguresCaptureDeviceForWideColor == false {
-        self.session.automaticallyConfiguresCaptureDeviceForWideColor = true
-      }
+      self.session.automaticallyConfiguresCaptureDeviceForWideColor = true
 
       guard let device = self.bestDevice(for: self.position),
             let input = try? AVCaptureDeviceInput(device: device),
@@ -485,9 +736,20 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
       self.currentDevice = device
       self.currentInput = input
 
+      if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+         let audioDev = AVCaptureDevice.default(for: .audio),
+         let aInput = try? AVCaptureDeviceInput(device: audioDev),
+         self.session.canAddInput(aInput) {
+        self.session.addInput(aInput)
+        self.audioInput = aInput
+      }
+
       if self.session.canAddOutput(self.photoOutput) {
         self.session.addOutput(self.photoOutput)
         self.photoOutput.maxPhotoQualityPrioritization = .quality
+        if self.photoOutput.isLivePhotoCaptureSupported {
+          self.photoOutput.isLivePhotoCaptureEnabled = true
+        }
         if #available(iOS 16.0, *) {
           if let dims = device.activeFormat.supportedMaxPhotoDimensions.max(by: {
             Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height)
@@ -497,10 +759,45 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
         }
       }
 
+      self.videoDataOutput.alwaysDiscardsLateVideoFrames = true
+      self.videoDataOutput.videoSettings = [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+      ]
+      if self.session.canAddOutput(self.videoDataOutput) {
+        self.session.addOutput(self.videoDataOutput)
+        self.videoDataOutput.setSampleBufferDelegate(self, queue: self.videoQueue)
+        if let conn = self.videoDataOutput.connection(with: .video) {
+          conn.videoOrientation = .portrait
+          conn.isVideoMirrored = (self.position == .front)
+        }
+      }
+
+      if self.session.canAddOutput(self.movieOutput) {
+        self.session.addOutput(self.movieOutput)
+        if let conn = self.movieOutput.connection(with: .video), conn.isVideoOrientationSupported {
+          conn.videoOrientation = .portrait
+        }
+      }
+
       self.session.commitConfiguration()
       self.isConfigured = true
       self.session.startRunning()
-      self.applyZoomOnQueue(self.pendingZoom)
+      self.applyZoomOnQueue(self.pendingZoom, animated: false)
+    }
+  }
+
+  func ensureAudioInputIfAuthorized() {
+    sessionQueue.async { [weak self] in
+      guard let self = self, self.isConfigured, self.audioInput == nil else { return }
+      guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+            let audioDev = AVCaptureDevice.default(for: .audio),
+            let aInput = try? AVCaptureDeviceInput(device: audioDev) else { return }
+      self.session.beginConfiguration()
+      if self.session.canAddInput(aInput) {
+        self.session.addInput(aInput)
+        self.audioInput = aInput
+      }
+      self.session.commitConfiguration()
     }
   }
 
@@ -522,13 +819,12 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
   func setZoomRatio(_ ratio: CGFloat) {
     pendingZoom = ratio
     sessionQueue.async { [weak self] in
-      self?.applyZoomOnQueue(ratio)
+      self?.applyZoomOnQueue(ratio, animated: true)
     }
   }
 
-  private func applyZoomOnQueue(_ ratio: CGFloat) {
+  private func applyZoomOnQueue(_ ratio: CGFloat, animated: Bool) {
     guard let device = currentDevice else { return }
-    // On builtInTripleCamera / DualWide, videoZoomFactor 1.0 == 0.5x Ultra Wide, 2.0 == 1x Main.
     var targetFactor = ratio
     if let firstSwitch = device.virtualDeviceSwitchOverVideoZoomFactors.first {
       targetFactor = ratio * CGFloat(truncating: firstSwitch)
@@ -536,7 +832,12 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
     let clamped = max(device.minAvailableVideoZoomFactor, min(targetFactor, device.maxAvailableVideoZoomFactor))
     do {
       try device.lockForConfiguration()
-      device.videoZoomFactor = clamped
+      if animated && abs(device.videoZoomFactor - clamped) > 0.05 {
+        device.ramp(toVideoZoomFactor: clamped, withRate: 18.0)
+      } else {
+        device.cancelVideoZoomRamp()
+        device.videoZoomFactor = clamped
+      }
       device.unlockForConfiguration()
     } catch {}
   }
@@ -561,6 +862,50 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
     }
   }
 
+  func setFilter(_ filterId: String) {
+    activeFilterId = filterId
+  }
+
+  func setLivePhoto(_ enabled: Bool) {
+    livePhotoEnabled = enabled
+  }
+
+  func setMode(_ mode: String) {
+    guard mode != activeMode else { return }
+    activeMode = mode
+    sessionQueue.async { [weak self] in
+      guard let self = self, self.isConfigured, !self.movieOutput.isRecording else { return }
+      self.session.beginConfiguration()
+      if mode == "video" {
+        if self.photoOutput.isLivePhotoCaptureEnabled {
+          self.photoOutput.isLivePhotoCaptureEnabled = false
+        }
+        if self.session.canSetSessionPreset(.hd1920x1080) {
+          self.session.sessionPreset = .hd1920x1080
+        } else if self.session.canSetSessionPreset(.high) {
+          self.session.sessionPreset = .high
+        }
+      } else {
+        if self.session.canSetSessionPreset(.photo) {
+          self.session.sessionPreset = .photo
+        }
+        if self.photoOutput.isLivePhotoCaptureSupported {
+          self.photoOutput.isLivePhotoCaptureEnabled = true
+        }
+      }
+      if let conn = self.videoDataOutput.connection(with: .video), conn.isVideoOrientationSupported {
+        conn.videoOrientation = .portrait
+        conn.isVideoMirrored = (self.position == .front)
+      }
+      if let conn = self.movieOutput.connection(with: .video), conn.isVideoOrientationSupported {
+        conn.videoOrientation = .portrait
+        conn.isVideoMirrored = (self.position == .front)
+      }
+      self.session.commitConfiguration()
+      self.applyZoomOnQueue(self.pendingZoom, animated: false)
+    }
+  }
+
   func setConfig(aspectRatio: String, qualityHigh: Bool) {
     self.qualityHigh = qualityHigh
     _ = aspectRatio
@@ -569,7 +914,7 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
   func switchFacing() {
     position = (position == .back) ? .front : .back
     sessionQueue.async { [weak self] in
-      guard let self = self else { return }
+      guard let self = self, !self.movieOutput.isRecording else { return }
       self.session.beginConfiguration()
       if let oldInput = self.currentInput {
         self.session.removeInput(oldInput)
@@ -581,16 +926,31 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
         self.currentDevice = device
         self.currentInput = input
       }
+      if let conn = self.videoDataOutput.connection(with: .video) {
+        if conn.isVideoOrientationSupported { conn.videoOrientation = .portrait }
+        if conn.isVideoMirroringSupported { conn.isVideoMirrored = (self.position == .front) }
+      }
+      if let conn = self.movieOutput.connection(with: .video) {
+        if conn.isVideoOrientationSupported { conn.videoOrientation = .portrait }
+        if conn.isVideoMirroringSupported { conn.isVideoMirrored = (self.position == .front) }
+      }
       self.session.commitConfiguration()
-      self.applyZoomOnQueue(self.position == .front ? 1.0 : self.pendingZoom)
+      self.applyZoomOnQueue(self.position == .front ? 1.0 : self.pendingZoom, animated: false)
     }
   }
 
   func focusAt(nx: CGFloat, ny: CGFloat, lock: Bool) {
-    guard let previewLayer = container.previewLayer else { return }
-    let point = previewLayer.captureDevicePointConverted(
-      fromLayerPoint: CGPoint(x: nx * container.bounds.width, y: ny * container.bounds.height)
-    )
+    let point: CGPoint
+    if let previewLayer = container.previewLayer {
+      point = previewLayer.captureDevicePointConverted(
+        fromLayerPoint: CGPoint(x: nx * container.bounds.width, y: ny * container.bounds.height)
+      )
+    } else {
+      // Portrait orientation mapping for MTKView preview
+      point = position == .front
+        ? CGPoint(x: ny, y: nx)
+        : CGPoint(x: ny, y: 1.0 - nx)
+    }
     sessionQueue.async { [weak self] in
       guard let device = self?.currentDevice else { return }
       do {
@@ -608,9 +968,61 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
     }
   }
 
+  // MARK: - Live GPU-Filtered Viewfinder Rendering (fixes iOS live filters!)
+
+  func captureOutput(
+    _ output: AVCaptureOutput,
+    didOutput sampleBuffer: CMSampleBuffer,
+    from connection: AVCaptureConnection
+  ) {
+    guard let mtk = container.metalView,
+          let cmdQueue = commandQueue,
+          let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+      return
+    }
+    let cached = container.cachedDrawableSize
+    let dw = cached.width
+    let dh = cached.height
+    guard dw > 1, dh > 1 else { return }
+
+    autoreleasepool {
+      var ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+      ciImage = DuvansiFilters.apply(to: ciImage, filterId: activeFilterId)
+
+      let extent = ciImage.extent
+      guard extent.width > 0, extent.height > 0 else { return }
+
+      // Aspect-fill crop to fit MTKView drawable cleanly
+      let scale = max(dw / extent.width, dh / extent.height)
+      let scaled = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+      let offsetX = (scaled.extent.width - dw) * 0.5 + scaled.extent.origin.x
+      let offsetY = (scaled.extent.height - dh) * 0.5 + scaled.extent.origin.y
+      let cropped = scaled
+        .cropped(to: CGRect(x: offsetX, y: offsetY, width: dw, height: dh))
+        .transformed(by: CGAffineTransform(translationX: -offsetX, y: -offsetY))
+
+      guard let drawable = mtk.currentDrawable,
+            let cmdBuffer = cmdQueue.makeCommandBuffer() else { return }
+
+      let dest = CIRenderDestination(
+        width: Int(dw),
+        height: Int(dh),
+        pixelFormat: mtk.colorPixelFormat,
+        commandBuffer: cmdBuffer,
+        mtlTextureProvider: { drawable.texture }
+      )
+      _ = try? ciContext.startTask(toRender: cropped, to: dest)
+      cmdBuffer.present(drawable)
+      cmdBuffer.commit()
+    }
+  }
+
+  // MARK: - Photo + Live Photo Capture
+
   func capturePhoto(
     to origURL: URL,
     thumbURL: URL,
+    liveMovURL: URL?,
     filterId: String,
     onSuccess: @escaping ([String: Any]) -> Void,
     onError: @escaping (String) -> Void
@@ -619,11 +1031,20 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
       onError("CAMERA_NOT_READY")
       return
     }
+    let wantLive = (liveMovURL != nil || livePhotoEnabled) && photoOutput.isLivePhotoCaptureEnabled
+
+    captureLock.lock()
     pendingOrigURL = origURL
     pendingThumbURL = thumbURL
+    pendingLiveMovURL = liveMovURL
     pendingFilterId = filterId
+    expectingLiveMovie = wantLive && liveMovURL != nil
+    photoStillDone = false
+    liveMovieDone = !expectingLiveMovie
+    assembledMeta = nil
     onCaptureSuccess = onSuccess
     onCaptureError = onError
+    captureLock.unlock()
 
     sessionQueue.async { [weak self] in
       guard let self = self else { return }
@@ -632,7 +1053,27 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
       if self.photoOutput.supportedFlashModes.contains(self.flashMode) {
         settings.flashMode = self.flashMode
       }
+      if wantLive, let movURL = liveMovURL {
+        try? FileManager.default.createDirectory(at: movURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: movURL)
+        settings.livePhotoMovieFileURL = movURL
+      }
       self.photoOutput.capturePhoto(with: settings, delegate: self)
+    }
+  }
+
+  private func finishIfReady() {
+    captureLock.lock()
+    let ready = photoStillDone && liveMovieDone
+    let meta = assembledMeta
+    let cb = ready ? onCaptureSuccess : nil
+    if ready {
+      onCaptureSuccess = nil
+      onCaptureError = nil
+    }
+    captureLock.unlock()
+    if let cb = cb, let meta = meta {
+      cb(meta)
     }
   }
 
@@ -642,20 +1083,32 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
     error: Error?
   ) {
     if let error = error {
-      onCaptureError?(error.localizedDescription)
+      captureLock.lock()
+      let errCb = onCaptureError
+      onCaptureError = nil
+      onCaptureSuccess = nil
+      captureLock.unlock()
+      errCb?(error.localizedDescription)
       return
     }
-    guard let rawData = photo.fileDataRepresentation(),
-          let origURL = pendingOrigURL,
-          let thumbURL = pendingThumbURL else {
-      onCaptureError?("EMPTY_PHOTO_DATA")
-      return
-    }
-
+    captureLock.lock()
+    let origURL = pendingOrigURL
+    let thumbURL = pendingThumbURL
     let filterId = pendingFilterId
     let high = qualityHigh
-    let successCb = onCaptureSuccess
-    let errorCb = onCaptureError
+    captureLock.unlock()
+
+    guard let rawData = photo.fileDataRepresentation(),
+          let origURL = origURL,
+          let thumbURL = thumbURL else {
+      captureLock.lock()
+      let errCb = onCaptureError
+      onCaptureError = nil
+      onCaptureSuccess = nil
+      captureLock.unlock()
+      errCb?("EMPTY_PHOTO_DATA")
+      return
+    }
 
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       do {
@@ -666,18 +1119,25 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
         if let img = outputImage {
           outputImage = self?.normalizeOrientation(img) ?? img
         }
-        if filterId != "original", let img = outputImage, let filtered = self?.applyFilter(img, filterId: filterId) {
-          outputImage = filtered
+        if filterId != "original", let img = outputImage, let ciIn = CIImage(image: img) {
+          let filteredCI = DuvansiFilters.apply(to: ciIn, filterId: filterId)
+          if let cg = self?.ciContext.createCGImage(filteredCI, from: filteredCI.extent) {
+            outputImage = UIImage(cgImage: cg)
+          }
         }
 
         guard let finalImg = outputImage,
               let jpegData = finalImg.jpegData(compressionQuality: high ? 0.95 : 0.84) else {
-          errorCb?("ENCODE_FAILED")
+          self?.captureLock.lock()
+          let errCb = self?.onCaptureError
+          self?.onCaptureError = nil
+          self?.onCaptureSuccess = nil
+          self?.captureLock.unlock()
+          errCb?("ENCODE_FAILED")
           return
         }
         try jpegData.write(to: origURL, options: .atomic)
 
-        // Generate crisp 480px thumbnail
         let targetW: CGFloat = 480
         let scale = targetW / max(1, finalImg.size.width)
         let thumbSize = CGSize(width: targetW, height: max(1, finalImg.size.height * scale))
@@ -689,11 +1149,9 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
           try thumbData.write(to: thumbURL, options: .atomic)
         }
 
-        // SHA-256 checksum
         let digest = SHA256.hash(data: jpegData)
         let shaHex = digest.map { String(format: "%02x", $0) }.joined().prefix(16)
 
-        // Extract basic EXIF
         var iso = 80
         var shutterStr = "1/120"
         if let exif = photo.metadata[kCGImagePropertyExifDictionary as String] as? [String: Any] {
@@ -705,18 +1163,224 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
           }
         }
 
-        successCb?([
-          "path": origURL.path,
-          "thumbPath": thumbURL.path,
-          "width": Int(finalImg.size.width),
-          "height": Int(finalImg.size.height),
-          "sizeBytes": jpegData.count,
-          "sha256": String(shaHex),
-          "iso": iso,
-          "shutterSpeed": shutterStr,
-        ])
+        self?.captureLock.lock()
+        var meta: [String: Any] = self?.assembledMeta ?? [:]
+        meta["path"] = origURL.path
+        meta["thumbPath"] = thumbURL.path
+        meta["width"] = Int(finalImg.size.width)
+        meta["height"] = Int(finalImg.size.height)
+        meta["sizeBytes"] = jpegData.count
+        meta["sha256"] = String(shaHex)
+        meta["iso"] = iso
+        meta["shutterSpeed"] = shutterStr
+        self?.assembledMeta = meta
+        self?.photoStillDone = true
+        self?.captureLock.unlock()
+
+        self?.finishIfReady()
       } catch {
-        errorCb?(error.localizedDescription)
+        self?.captureLock.lock()
+        let errCb = self?.onCaptureError
+        self?.onCaptureError = nil
+        self?.onCaptureSuccess = nil
+        self?.captureLock.unlock()
+        errCb?(error.localizedDescription)
+      }
+    }
+  }
+
+  func photoOutput(
+    _ output: AVCapturePhotoOutput,
+    didFinishProcessingLivePhotoToMovieFileAt outputFileURL: URL,
+    duration: CMTime,
+    photoDisplayTime: CMTime,
+    resolvedSettings: AVCaptureResolvedPhotoSettings,
+    error: Error?
+  ) {
+    captureLock.lock()
+    let filterId = pendingFilterId
+    captureLock.unlock()
+
+    let exists = (error == nil) && FileManager.default.fileExists(atPath: outputFileURL.path)
+    if !exists {
+      captureLock.lock()
+      liveMovieDone = true
+      captureLock.unlock()
+      finishIfReady()
+      return
+    }
+
+    if filterId == "original" {
+      captureLock.lock()
+      var meta = assembledMeta ?? [:]
+      meta["liveVideoPath"] = outputFileURL.path
+      assembledMeta = meta
+      liveMovieDone = true
+      captureLock.unlock()
+      finishIfReady()
+    } else {
+      let filteredURL = outputFileURL.deletingPathExtension().appendingPathExtension("filtered.mov")
+      exportFilteredVideo(inputURL: outputFileURL, outputURL: filteredURL, filterId: filterId) { [weak self] finalURL in
+        self?.captureLock.lock()
+        var meta = self?.assembledMeta ?? [:]
+        meta["liveVideoPath"] = finalURL.path
+        self?.assembledMeta = meta
+        self?.liveMovieDone = true
+        self?.captureLock.unlock()
+        self?.finishIfReady()
+      }
+    }
+  }
+
+  // MARK: - Video Recording
+
+  func startVideoRecording(
+    to videoURL: URL,
+    thumbURL: URL,
+    filterId: String,
+    mirrorToAlbum: Bool
+  ) -> Bool {
+    guard isConfigured, !movieOutput.isRecording else { return false }
+    try? FileManager.default.createDirectory(at: videoURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? FileManager.default.createDirectory(at: thumbURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? FileManager.default.removeItem(at: videoURL)
+
+    pendingVideoURL = videoURL
+    pendingVideoThumbURL = thumbURL
+    pendingVideoFilterId = filterId
+    pendingVideoMirror = mirrorToAlbum
+    videoStartTime = Date()
+
+    sessionQueue.async { [weak self] in
+      guard let self = self else { return }
+      if let conn = self.movieOutput.connection(with: .video) {
+        if conn.isVideoOrientationSupported { conn.videoOrientation = .portrait }
+        if conn.isVideoMirroringSupported { conn.isVideoMirrored = (self.position == .front) }
+      }
+      self.movieOutput.startRecording(to: videoURL, recordingDelegate: self)
+    }
+    return true
+  }
+
+  func stopVideoRecording(completion: @escaping ([String: Any]?) -> Void) {
+    guard movieOutput.isRecording else {
+      completion(nil)
+      return
+    }
+    onVideoStopCallback = completion
+    sessionQueue.async { [weak self] in
+      self?.movieOutput.stopRecording()
+    }
+  }
+
+  func fileOutput(
+    _ output: AVCaptureFileOutput,
+    didFinishRecordingTo outputFileURL: URL,
+    from connections: [AVCaptureConnection],
+    error: Error?
+  ) {
+    let cb = onVideoStopCallback
+    onVideoStopCallback = nil
+    let thumbURL = pendingVideoThumbURL
+    let filterId = pendingVideoFilterId
+    let mirror = pendingVideoMirror
+    let fallbackDur = Int((Date().timeIntervalSince(videoStartTime ?? Date())) * 1000.0)
+
+    guard error == nil, FileManager.default.fileExists(atPath: outputFileURL.path), let thumbURL = thumbURL else {
+      cb?(nil)
+      return
+    }
+
+    let finalize: (URL) -> Void = { [weak self] finalURL in
+      DispatchQueue.global(qos: .userInitiated).async {
+        let asset = AVURLAsset(url: finalURL)
+        let durMs = Int(CMTimeGetSeconds(asset.duration) * 1000.0)
+        var width = 1080
+        var height = 1920
+        if let track = asset.tracks(withMediaType: .video).first {
+          let sz = track.naturalSize.applying(track.preferredTransform)
+          width = Int(abs(sz.width))
+          height = Int(abs(sz.height))
+        }
+
+        // Generate thumbnail from frame 0
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        if let cg = try? gen.copyCGImage(at: .zero, actualTime: nil) {
+          var img = UIImage(cgImage: cg)
+          if filterId != "original", finalURL == outputFileURL, let ciIn = CIImage(image: img) {
+            let fci = DuvansiFilters.apply(to: ciIn, filterId: filterId)
+            if let fcg = self?.ciContext.createCGImage(fci, from: fci.extent) {
+              img = UIImage(cgImage: fcg)
+            }
+          }
+          let targetW: CGFloat = 480
+          let sc = targetW / max(1, img.size.width)
+          let thumbSz = CGSize(width: targetW, height: max(1, img.size.height * sc))
+          let renderer = UIGraphicsImageRenderer(size: thumbSz)
+          let tImg = renderer.image { _ in img.draw(in: CGRect(origin: .zero, size: thumbSz)) }
+          if let data = tImg.jpegData(compressionQuality: 0.84) {
+            try? data.write(to: thumbURL, options: .atomic)
+          }
+        }
+
+        let sizeBytes = ((try? FileManager.default.attributesOfItem(atPath: finalURL.path)[.size]) as? NSNumber)?.intValue ?? 0
+        var shaStr = ""
+        if let data = try? Data(contentsOf: finalURL, options: .mappedIfSafe) {
+          shaStr = String(SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined().prefix(16))
+        }
+
+        if mirror {
+          AppDelegate.mirrorVideoToAlbum2027(videoURL: finalURL)
+        }
+
+        cb?([
+          "path": finalURL.path,
+          "thumbPath": thumbURL.path,
+          "width": max(1, width),
+          "height": max(1, height),
+          "durationMs": durMs > 0 ? durMs : fallbackDur,
+          "sizeBytes": sizeBytes,
+          "sha256": shaStr,
+        ])
+      }
+    }
+
+    if filterId != "original" {
+      let filteredURL = outputFileURL.deletingPathExtension().appendingPathExtension("f.mov")
+      exportFilteredVideo(inputURL: outputFileURL, outputURL: filteredURL, filterId: filterId, completion: finalize)
+    } else {
+      finalize(outputFileURL)
+    }
+  }
+
+  private func exportFilteredVideo(
+    inputURL: URL,
+    outputURL: URL,
+    filterId: String,
+    completion: @escaping (URL) -> Void
+  ) {
+    try? FileManager.default.removeItem(at: outputURL)
+    let asset = AVURLAsset(url: inputURL)
+    let composition = AVVideoComposition(asset: asset) { req in
+      let out = DuvansiFilters.apply(to: req.sourceImage, filterId: filterId)
+      req.finish(with: out, context: nil)
+    }
+    guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
+      completion(inputURL)
+      return
+    }
+    exporter.outputURL = outputURL
+    exporter.outputFileType = .mov
+    exporter.videoComposition = composition
+    exporter.exportAsynchronously {
+      if exporter.status == .completed && FileManager.default.fileExists(atPath: outputURL.path) {
+        try? FileManager.default.removeItem(at: inputURL)
+        try? FileManager.default.moveItem(at: outputURL, to: inputURL)
+        completion(inputURL)
+      } else {
+        try? FileManager.default.removeItem(at: outputURL)
+        completion(inputURL)
       }
     }
   }
@@ -729,47 +1393,131 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView, AVCapturePhotoCapt
     UIGraphicsEndImageContext()
     return normalized ?? image
   }
+}
 
-  private func applyFilter(_ image: UIImage, filterId: String) -> UIImage? {
-    guard let ciIn = CIImage(image: image) else { return nil }
-    let filter = CIFilter(name: "CIColorMatrix")!
-    filter.setValue(ciIn, forKey: kCIInputImageKey)
+// MARK: - Native AVPlayer Inline Video / Live Photo PlatformView
 
-    switch filterId {
-    case "warm":
-      filter.setValue(CIVector(x: 1.12, y: 0.04, z: 0, w: 0), forKey: "inputRVector")
-      filter.setValue(CIVector(x: 0.02, y: 1.04, z: 0, w: 0), forKey: "inputGVector")
-      filter.setValue(CIVector(x: 0, y: 0, z: 0.88, w: 0), forKey: "inputBVector")
-      filter.setValue(CIVector(x: 0.045, y: 0.02, z: -0.02, w: 0), forKey: "inputBiasVector")
-    case "mono":
-      filter.setValue(CIVector(x: 0.33, y: 0.59, z: 0.11, w: 0), forKey: "inputRVector")
-      filter.setValue(CIVector(x: 0.33, y: 0.59, z: 0.11, w: 0), forKey: "inputGVector")
-      filter.setValue(CIVector(x: 0.33, y: 0.59, z: 0.11, w: 0), forKey: "inputBVector")
-      filter.setValue(CIVector(x: 0.02, y: 0.02, z: 0.02, w: 0), forKey: "inputBiasVector")
-    case "cool":
-      filter.setValue(CIVector(x: 0.90, y: 0, z: 0.04, w: 0), forKey: "inputRVector")
-      filter.setValue(CIVector(x: 0, y: 1.02, z: 0.06, w: 0), forKey: "inputGVector")
-      filter.setValue(CIVector(x: 0, y: 0.06, z: 1.14, w: 0), forKey: "inputBVector")
-      filter.setValue(CIVector(x: -0.015, y: 0.015, z: 0.045, w: 0), forKey: "inputBiasVector")
-    case "vintage":
-      filter.setValue(CIVector(x: 0.95, y: 0.12, z: 0.05, w: 0), forKey: "inputRVector")
-      filter.setValue(CIVector(x: 0.06, y: 0.90, z: 0.04, w: 0), forKey: "inputGVector")
-      filter.setValue(CIVector(x: 0.02, y: 0.08, z: 0.78, w: 0), forKey: "inputBVector")
-      filter.setValue(CIVector(x: 0.065, y: 0.05, z: 0.035, w: 0), forKey: "inputBiasVector")
-    case "rosy":
-      filter.setValue(CIVector(x: 1.12, y: 0.04, z: 0.06, w: 0), forKey: "inputRVector")
-      filter.setValue(CIVector(x: 0, y: 0.96, z: 0.04, w: 0), forKey: "inputGVector")
-      filter.setValue(CIVector(x: 0.04, y: 0, z: 1.08, w: 0), forKey: "inputBVector")
-      filter.setValue(CIVector(x: 0.035, y: 0.015, z: 0.035, w: 0), forKey: "inputBiasVector")
-    default:
-      return image
+final class DuvansiVideoPlayerFactory: NSObject, FlutterPlatformViewFactory {
+  private let messenger: FlutterBinaryMessenger
+  init(messenger: FlutterBinaryMessenger) {
+    self.messenger = messenger
+  }
+
+  func create(
+    withFrame frame: CGRect,
+    viewIdentifier viewId: Int64,
+    arguments args: Any?
+  ) -> FlutterPlatformView {
+    let params = args as? [String: Any] ?? [:]
+    return DuvansiVideoPlayerView(frame: frame, messenger: messenger, viewId: viewId, params: params)
+  }
+
+  func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+    return FlutterStandardMessageCodec.sharedInstance()
+  }
+}
+
+final class VideoLayerContainer: UIView {
+  var playerLayer: AVPlayerLayer?
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    playerLayer?.frame = bounds
+  }
+}
+
+final class DuvansiVideoPlayerView: NSObject, FlutterPlatformView {
+  private let container: VideoLayerContainer
+  private let channel: FlutterMethodChannel
+  private var player: AVPlayer?
+  private let loop: Bool
+  private var endObserver: NSObjectProtocol?
+
+  init(frame: CGRect, messenger: FlutterBinaryMessenger, viewId: Int64, params: [String: Any]) {
+    self.container = VideoLayerContainer(frame: frame)
+    self.channel = FlutterMethodChannel(name: "com.duvansi.app/video_view_\(viewId)", binaryMessenger: messenger)
+    self.loop = params["loop"] as? Bool ?? false
+    super.init()
+
+    container.backgroundColor = .black
+    let path = params["path"] as? String ?? ""
+    let autoplay = params["autoplay"] as? Bool ?? false
+    let muted = params["muted"] as? Bool ?? false
+
+    if !path.isEmpty && FileManager.default.fileExists(atPath: path) {
+      let item = AVPlayerItem(url: URL(fileURLWithPath: path))
+      let p = AVPlayer(playerItem: item)
+      p.isMuted = muted
+      let layer = AVPlayerLayer(player: p)
+      layer.videoGravity = .resizeAspectFill
+      layer.frame = container.bounds
+      container.layer.addSublayer(layer)
+      container.playerLayer = layer
+      self.player = p
+
+      endObserver = NotificationCenter.default.addObserver(
+        forName: .AVPlayerItemDidPlayToEndTime,
+        object: item,
+        queue: .main
+      ) { [weak self] _ in
+        guard let self = self else { return }
+        if self.loop {
+          self.player?.seek(to: .zero)
+          self.player?.play()
+        } else {
+          self.channel.invokeMethod("onCompleted", arguments: nil)
+        }
+      }
+
+      if autoplay {
+        p.play()
+      }
     }
 
-    guard let outCI = filter.outputImage,
-          let cg = ciContext.createCGImage(outCI, from: outCI.extent) else {
-      return nil
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(nil)
+        return
+      }
+      switch call.method {
+      case "play":
+        self.player?.play()
+        result(true)
+      case "pause":
+        self.player?.pause()
+        result(true)
+      case "seekTo":
+        let args = call.arguments as? [String: Any]
+        let ms = args?["ms"] as? Double ?? 0
+        self.player?.seek(to: CMTime(seconds: ms / 1000.0, preferredTimescale: 600))
+        result(true)
+      case "setMuted":
+        let args = call.arguments as? [String: Any]
+        self.player?.isMuted = args?["muted"] as? Bool ?? false
+        result(true)
+      case "getPosition":
+        let posSec = CMTimeGetSeconds(self.player?.currentTime() ?? .zero)
+        let durSec = CMTimeGetSeconds(self.player?.currentItem?.duration ?? .zero)
+        result([
+          "positionMs": posSec.isFinite ? Int(posSec * 1000) : 0,
+          "durationMs": durSec.isFinite ? Int(durSec * 1000) : 0,
+        ])
+      default:
+        result(FlutterMethodNotImplemented)
+      }
     }
-    return UIImage(cgImage: cg)
+  }
+
+  func view() -> UIView {
+    return container
+  }
+
+  deinit {
+    if let obs = endObserver {
+      NotificationCenter.default.removeObserver(obs)
+    }
+    player?.pause()
+    player = nil
+    channel.setMethodCallHandler(nil)
   }
 }
 

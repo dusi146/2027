@@ -168,6 +168,27 @@ class DuvansiNativeBridge {
     } catch (_) {}
   }
 
+  static Future<void> setFilter(String filterId) async {
+    if (kIsWeb) return;
+    try {
+      await _cameraChannel.invokeMethod<void>('setFilter', {'filterId': filterId});
+    } catch (_) {}
+  }
+
+  static Future<void> setLivePhoto(bool enabled) async {
+    if (kIsWeb) return;
+    try {
+      await _cameraChannel.invokeMethod<void>('setLivePhoto', {'enabled': enabled});
+    } catch (_) {}
+  }
+
+  static Future<void> setCameraMode(String mode) async {
+    if (kIsWeb) return;
+    try {
+      await _cameraChannel.invokeMethod<void>('setMode', {'mode': mode});
+    } catch (_) {}
+  }
+
   static Future<void> restartCamera() async {
     if (kIsWeb) return;
     try {
@@ -180,6 +201,7 @@ class DuvansiNativeBridge {
     required String dayKey,
     required String filterId,
     required bool mirrorToAlbum,
+    bool livePhoto = false,
   }) async {
     if (kIsWeb) return null;
     try {
@@ -188,7 +210,36 @@ class DuvansiNativeBridge {
         'dayKey': dayKey,
         'filterId': filterId,
         'mirrorToAlbum': mirrorToAlbum,
+        'livePhoto': livePhoto,
       });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> startVideoRecording({
+    required String videoId,
+    required String dayKey,
+    required String filterId,
+    required bool mirrorToAlbum,
+  }) async {
+    if (kIsWeb) return false;
+    try {
+      return (await _cameraChannel.invokeMethod<bool>('startVideoRecording', {
+        'videoId': videoId,
+        'dayKey': dayKey,
+        'filterId': filterId,
+        'mirrorToAlbum': mirrorToAlbum,
+      })) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<Map<String, dynamic>?> stopVideoRecording() async {
+    if (kIsWeb) return null;
+    try {
+      return await _cameraChannel.invokeMapMethod<String, dynamic>('stopVideoRecording');
     } catch (_) {
       return null;
     }

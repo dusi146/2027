@@ -10,6 +10,7 @@ import '../widgets/profile_avatar.dart';
 import 'camera_screen.dart';
 import 'day_detail_screen.dart';
 import 'recap_screen.dart';
+import 'search_screen.dart';
 
 /// Wraps any element so it flies smoothly left or right when opening Camera.
 class _SplitFly extends StatelessWidget {
@@ -60,11 +61,17 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell>
-    with SingleTickerProviderStateMixin {
+class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
   int _tab = 0;
   int _prevTab = 0;
+  int _dir = 1;
   bool _cameraMounted = false;
+
+  late final AnimationController _tabCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 520),
+    value: 1.0,
+  );
 
   late final AnimationController _cameraCtrl = AnimationController(
     vsync: this,
@@ -78,6 +85,7 @@ class _HomeShellState extends State<HomeShell>
 
   @override
   void dispose() {
+    _tabCtrl.dispose();
     _cameraCtrl.dispose();
     super.dispose();
   }
@@ -93,186 +101,194 @@ class _HomeShellState extends State<HomeShell>
     _cameraCtrl.reverse();
   }
 
+  void _openSearch() {
+    HapticFeedback.selectionClick();
+    Navigator.push(
+      context,
+      CircularRevealRoute<void>(
+        page: SearchScreen(repository: widget.repository),
+        centerAlignment: const Alignment(0.7, -0.82),
+        duration: const Duration(milliseconds: 460),
+      ),
+    );
+  }
+
   void _switchTab(int next) {
     if (next == _tab) return;
     HapticFeedback.selectionClick();
     setState(() {
+      _dir = next > _tab ? 1 : -1;
       _prevTab = _tab;
       _tab = next;
     });
+    _tabCtrl
+      ..reset()
+      ..forward();
     if (next == 3) {
       widget.repository.refreshPermissions();
     }
   }
 
+  Widget _buildTabPage(int idx, DuvansiVibe vibe) {
+    return switch (idx) {
+      0 => _HomeTab(
+          key: const ValueKey('tab_0'),
+          repository: widget.repository,
+          vibe: vibe,
+          cameraAnim: _cameraCtrl,
+          headerSignatureSlot: widget.headerSignatureSlot,
+          onOpenCamera: _openCamera,
+          onOpenSearch: _openSearch,
+          onReplayIntro: widget.onReplayIntro,
+          onGoCalendar: () => _switchTab(1),
+          onGoRecap: () => _switchTab(2),
+        ),
+      1 => _SplitFly(
+          key: const ValueKey('tab_1'),
+          animation: _cameraCtrl,
+          direction: -1,
+          child: _CalendarTab(
+            repository: widget.repository,
+            vibe: vibe,
+            onOpenSearch: _openSearch,
+          ),
+        ),
+      2 => _SplitFly(
+          key: const ValueKey('tab_2'),
+          animation: _cameraCtrl,
+          direction: 1,
+          child: RecapScreen(repository: widget.repository),
+        ),
+      _ => _SplitFly(
+          key: const ValueKey('tab_3'),
+          animation: _cameraCtrl,
+          direction: 1,
+          child: _ProfileTab(
+            repository: widget.repository,
+            vibe: vibe,
+            onReplayIntro: widget.onReplayIntro,
+          ),
+        ),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final dir = _tab >= _prevTab ? 1.0 : -1.0;
+    final size = MediaQuery.sizeOf(context);
 
     return ListenableBuilder(
       listenable: widget.repository,
       builder: (context, _) {
         final vibe = DuvansiVibe.byId(widget.repository.profile.vibeId);
+        final tabGlow = switch (_tab) {
+          1 => DuvansiColors.mint,
+          2 => DuvansiColors.violet,
+          3 => DuvansiColors.electricBlue,
+          _ => vibe.primary,
+        };
 
         return Scaffold(
           body: Stack(
             children: [
-              // Directional fly tab container + split-curtain reaction on camera open
-              AnimatedBuilder(
-                animation: _cameraCtrl,
-                builder: (context, child) {
-                  final p = DuvansiMotion.reveal.transform(_cameraCtrl.value);
-                  return Transform.scale(
-                    scale: 1.0 - p * 0.06,
-                    child: child,
-                  );
-                },
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 380),
-                  switchInCurve: DuvansiMotion.springOut,
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, anim) {
-                    final incoming = child.key == ValueKey('tab_$_tab');
-                    final slideBegin = incoming ? Offset(dir * 0.28, 0) : Offset(-dir * 0.28, 0);
-                    return FadeTransition(
-                      opacity: anim,
-                      child: SlideTransition(
-                        position: Tween<Offset>(
-                          begin: slideBegin,
-                          end: Offset.zero,
-                        ).animate(anim),
-                        child: child,
+              // Subtle morphing ambient aurora behind the whole app shifting per tab!
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 680),
+                    curve: DuvansiMotion.springOut,
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: switch (_tab) {
+                          1 => const Alignment(-0.75, -0.82),
+                          2 => const Alignment(0.75, -0.78),
+                          3 => const Alignment(0.55, 0.72),
+                          _ => const Alignment(0.0, -0.88),
+                        },
+                        radius: 1.15,
+                        colors: [
+                          tabGlow.withValues(alpha: isDark ? 0.14 : 0.08),
+                          Colors.transparent,
+                        ],
                       ),
-                    );
-                  },
-                  child: switch (_tab) {
-                    0 => _HomeTab(
-                        key: const ValueKey('tab_0'),
-                        repository: widget.repository,
-                        vibe: vibe,
-                        cameraAnim: _cameraCtrl,
-                        headerSignatureSlot: widget.headerSignatureSlot,
-                        onOpenCamera: _openCamera,
-                        onReplayIntro: widget.onReplayIntro,
-                        onGoCalendar: () => _switchTab(1),
-                        onGoRecap: () => _switchTab(2),
-                      ),
-                    1 => _SplitFly(
-                        key: const ValueKey('tab_1'),
-                        animation: _cameraCtrl,
-                        direction: -1,
-                        child: _CalendarTab(repository: widget.repository, vibe: vibe),
-                      ),
-                    2 => _SplitFly(
-                        key: const ValueKey('tab_2'),
-                        animation: _cameraCtrl,
-                        direction: 1,
-                        child: RecapScreen(repository: widget.repository),
-                      ),
-                    _ => _SplitFly(
-                        key: const ValueKey('tab_3'),
-                        animation: _cameraCtrl,
-                        direction: 1,
-                        child: _ProfileTab(
-                          repository: widget.repository,
-                          vibe: vibe,
-                          onReplayIntro: widget.onReplayIntro,
-                        ),
-                      ),
-                  },
+                    ),
+                  ),
                 ),
               ),
 
-              // Floating super-rounded pill bottom navigation bar (slides down on camera open)
+              // 3D Depth-Parallax Fluid Tab Stage + split-curtain reaction on camera open
+              AnimatedBuilder(
+                animation: Listenable.merge([_tabCtrl, _cameraCtrl]),
+                builder: (context, _) {
+                  final camP = DuvansiMotion.reveal.transform(_cameraCtrl.value);
+                  final t = Curves.easeOutQuint.transform(_tabCtrl.value);
+                  final w = size.width;
+                  final transitioning = _prevTab != _tab && _tabCtrl.value < 0.999;
+
+                  return Transform.scale(
+                    scale: 1.0 - camP * 0.06,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        // Outgoing tab smoothly receding into depth with subtle 3D tilt
+                        if (transitioning)
+                          IgnorePointer(
+                            child: Opacity(
+                              opacity: (1.0 - t * 1.18).clamp(0.0, 1.0),
+                              child: Transform(
+                                alignment: Alignment.center,
+                                transform: Matrix4.identity()
+                                  ..setEntry(3, 2, 0.0009)
+                                  ..translateByDouble(-_dir * t * w * 0.24, 0.0, 0.0, 1.0)
+                                  ..scaleByDouble(1.0 - t * 0.08, 1.0 - t * 0.08, 1.0, 1.0)
+                                  ..rotateY(_dir * t * 0.12),
+                                child: _buildTabPage(_prevTab, vibe),
+                              ),
+                            ),
+                          ),
+
+                        // Incoming tab gliding in from side with spring depth & un-tilt
+                        Opacity(
+                          opacity: transitioning ? (0.25 + t * 0.75).clamp(0.0, 1.0) : 1.0,
+                          child: Transform(
+                            alignment: Alignment.center,
+                            transform: Matrix4.identity()
+                              ..setEntry(3, 2, 0.0009)
+                              ..translateByDouble(_dir * (1.0 - t) * w * 0.28, 0.0, 0.0, 1.0)
+                              ..scaleByDouble(0.93 + t * 0.07, 0.93 + t * 0.07, 1.0, 1.0)
+                              ..rotateY(-_dir * (1.0 - t) * 0.14),
+                            child: _buildTabPage(_tab, vibe),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+
+              // Floating super-rounded Liquid Pill bottom navigation bar
               AnimatedBuilder(
                 animation: _cameraCtrl,
                 builder: (context, child) {
                   final p = DuvansiMotion.reveal.transform(_cameraCtrl.value);
                   return Positioned(
-                    left: 18,
-                    right: 18,
+                    left: 16,
+                    right: 16,
                     bottom: MediaQuery.paddingOf(context).bottom + 14 - p * 120,
                     child: Opacity(opacity: (1.0 - p * 1.4).clamp(0.0, 1.0), child: child),
                   );
                 },
-                child: Container(
-                  height: 68,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: (isDark ? DuvansiColors.cardDark : DuvansiColors.cardLight)
-                        .withValues(alpha: 0.96),
-                    borderRadius: BorderRadius.circular(DuvansiRadii.pill),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: isDark ? 0.4 : 0.1),
-                        blurRadius: 28,
-                        offset: const Offset(0, 12),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    children: [
-                      _NavPillItem(
-                        icon: Icons.home_rounded,
-                        label: 'Hôm nay',
-                        active: _tab == 0,
-                        vibe: vibe,
-                        onTap: () => _switchTab(0),
-                      ),
-                      _NavPillItem(
-                        icon: Icons.calendar_month_rounded,
-                        label: 'Lịch',
-                        active: _tab == 1,
-                        vibe: vibe,
-                        onTap: () => _switchTab(1),
-                      ),
-                      BouncyPress(
-                        scaleDown: 0.88,
-                        onTap: _openCamera,
-                        child: Container(
-                          width: 52,
-                          height: 52,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [vibe.primary, vibe.secondary],
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: vibe.primary.withValues(alpha: 0.42),
-                                blurRadius: 16,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
-                          ),
-                          child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 22),
-                        ),
-                      ),
-                      _NavPillItem(
-                        icon: Icons.auto_awesome_rounded,
-                        label: 'Recap',
-                        active: _tab == 2,
-                        vibe: vibe,
-                        onTap: () => _switchTab(2),
-                      ),
-                      _NavPillItem(
-                        icon: Icons.person_rounded,
-                        label: 'Tôi',
-                        active: _tab == 3,
-                        vibe: vibe,
-                        badge: widget.repository.hasMissingPermissions,
-                        onTap: () => _switchTab(3),
-                      ),
-                    ],
-                  ),
+                child: _FloatingLiquidNav(
+                  tab: _tab,
+                  vibe: vibe,
+                  isDark: isDark,
+                  hasBadge: widget.repository.hasMissingPermissions,
+                  onSelect: _switchTab,
+                  onOpenCamera: _openCamera,
                 ),
               ),
 
-              // Embedded live CameraX overlay (unfolds smoothly from center!)
+              // Embedded live Camera overlay (unfolds smoothly from center!)
               if (_cameraMounted)
                 CameraOverlay(
                   repository: widget.repository,
@@ -287,8 +303,150 @@ class _HomeShellState extends State<HomeShell>
   }
 }
 
-class _NavPillItem extends StatelessWidget {
-  const _NavPillItem({
+/// Liquid gliding bottom navigation pill where the active highlight physically travels
+/// across slots with spring overshoot & subtle haptic bounce.
+class _FloatingLiquidNav extends StatelessWidget {
+  const _FloatingLiquidNav({
+    required this.tab,
+    required this.vibe,
+    required this.isDark,
+    required this.hasBadge,
+    required this.onSelect,
+    required this.onOpenCamera,
+  });
+
+  final int tab;
+  final DuvansiVibe vibe;
+  final bool isDark;
+  final bool hasBadge;
+  final ValueChanged<int> onSelect;
+  final VoidCallback onOpenCamera;
+
+  int get _slotIndex => tab < 2 ? tab : tab + 1;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 70,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: (isDark ? DuvansiColors.cardDark : DuvansiColors.cardLight)
+            .withValues(alpha: 0.96),
+        borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+        border: Border.all(
+          color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.06),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.11),
+            blurRadius: 30,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final slotW = constraints.maxWidth / 5;
+          return Stack(
+            children: [
+              // Gliding liquid highlight pill
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 420),
+                curve: Curves.easeOutBack,
+                left: _slotIndex * slotW + 3,
+                top: 4,
+                bottom: 4,
+                width: slotW - 6,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: vibe.primary.withValues(alpha: isDark ? 0.24 : 0.13),
+                    borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: _NavIconSlot(
+                      icon: Icons.home_rounded,
+                      label: 'Hôm nay',
+                      active: tab == 0,
+                      vibe: vibe,
+                      onTap: () => onSelect(0),
+                    ),
+                  ),
+                  Expanded(
+                    child: _NavIconSlot(
+                      icon: Icons.calendar_month_rounded,
+                      label: 'Lịch',
+                      active: tab == 1,
+                      vibe: vibe,
+                      onTap: () => onSelect(1),
+                    ),
+                  ),
+                  Expanded(
+                    child: Center(
+                      child: BouncyPress(
+                        scaleDown: 0.86,
+                        onTap: onOpenCamera,
+                        child: Container(
+                          width: 52,
+                          height: 52,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [vibe.primary, vibe.secondary],
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: vibe.primary.withValues(alpha: 0.45),
+                                blurRadius: 18,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.camera_alt_rounded,
+                            color: Colors.white,
+                            size: 23,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: _NavIconSlot(
+                      icon: Icons.auto_awesome_rounded,
+                      label: 'Recap',
+                      active: tab == 2,
+                      vibe: vibe,
+                      onTap: () => onSelect(2),
+                    ),
+                  ),
+                  Expanded(
+                    child: _NavIconSlot(
+                      icon: Icons.person_rounded,
+                      label: 'Tôi',
+                      active: tab == 3,
+                      vibe: vibe,
+                      badge: hasBadge,
+                      onTap: () => onSelect(3),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _NavIconSlot extends StatelessWidget {
+  const _NavIconSlot({
     required this.icon,
     required this.label,
     required this.active,
@@ -307,60 +465,50 @@ class _NavPillItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final color = active
+        ? vibe.primary
+        : (isDark ? Colors.white54 : DuvansiColors.textMutedLight);
     return BouncyPress(
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 280),
-        curve: DuvansiMotion.springOut,
-        padding: EdgeInsets.symmetric(horizontal: active ? 13 : 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: active ? vibe.primary.withValues(alpha: isDark ? 0.24 : 0.14) : Colors.transparent,
-          borderRadius: BorderRadius.circular(DuvansiRadii.pill),
-        ),
-        child: Row(
+      scaleDown: 0.9,
+      child: Center(
+        child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Icon(
-                  icon,
-                  size: 21,
-                  color: active
-                      ? vibe.primary
-                      : (isDark ? Colors.white54 : DuvansiColors.textMutedLight),
-                ),
-                if (badge)
-                  Positioned(
-                    right: -2,
-                    top: -2,
-                    child: Container(
-                      width: 7,
-                      height: 7,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: DuvansiColors.coral,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 260),
-              curve: DuvansiMotion.springOut,
-              child: active
-                  ? Padding(
-                      padding: const EdgeInsets.only(left: 5),
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: vibe.primary,
+            AnimatedScale(
+              scale: active ? 1.12 : 1.0,
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOutBack,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(icon, size: 22, color: color),
+                  if (badge)
+                    Positioned(
+                      right: -3,
+                      top: -2,
+                      child: Container(
+                        width: 7,
+                        height: 7,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: DuvansiColors.coral,
                         ),
                       ),
-                    )
-                  : const SizedBox.shrink(),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 2),
+            AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 220),
+              style: TextStyle(
+                fontFamily: 'BeVietnamPro',
+                fontSize: 9.8,
+                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                color: color,
+              ),
+              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
           ],
         ),
@@ -377,6 +525,7 @@ class _HomeTab extends StatelessWidget {
     required this.cameraAnim,
     required this.headerSignatureSlot,
     required this.onOpenCamera,
+    required this.onOpenSearch,
     required this.onReplayIntro,
     required this.onGoCalendar,
     required this.onGoRecap,
@@ -387,6 +536,7 @@ class _HomeTab extends StatelessWidget {
   final Animation<double> cameraAnim;
   final Widget headerSignatureSlot;
   final VoidCallback onOpenCamera;
+  final VoidCallback onOpenSearch;
   final VoidCallback onReplayIntro;
   final VoidCallback onGoCalendar;
   final VoidCallback onGoRecap;
@@ -428,8 +578,21 @@ class _HomeTab extends StatelessWidget {
                           ),
                         ),
                         const Spacer(),
+                        BouncyPress(
+                          onTap: onOpenSearch,
+                          child: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.18),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.search_rounded, color: Colors.white, size: 19),
+                          ),
+                        ),
+                        const SizedBox(width: 7),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                           decoration: BoxDecoration(
                             color: Colors.white.withValues(alpha: 0.18),
                             borderRadius: BorderRadius.circular(DuvansiRadii.pill),
@@ -445,11 +608,11 @@ class _HomeTab extends StatelessWidget {
                                   color: DuvansiColors.litCyan,
                                 ),
                               ),
-                              const SizedBox(width: 6),
+                              const SizedBox(width: 5),
                               Text(
                                 '${repository.currentStreak} ngày',
                                 style: const TextStyle(
-                                  fontSize: 12,
+                                  fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
                                   color: Colors.white,
                                 ),
@@ -457,13 +620,13 @@ class _HomeTab extends StatelessWidget {
                             ],
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 7),
                         BouncyPress(
                           onTap: () => repository.pickAndSaveAvatar(),
                           child: ProfileAvatar(
                             avatarPath: repository.profile.avatarPath,
-                            size: 38,
-                            borderRadius: 14,
+                            size: 36,
+                            borderRadius: 13,
                           ),
                         ),
                       ],
@@ -815,10 +978,15 @@ class _HomeTab extends StatelessWidget {
 }
 
 class _CalendarTab extends StatefulWidget {
-  const _CalendarTab({required this.repository, required this.vibe});
+  const _CalendarTab({
+    required this.repository,
+    required this.vibe,
+    required this.onOpenSearch,
+  });
 
   final JournalRepository repository;
   final DuvansiVibe vibe;
+  final VoidCallback onOpenSearch;
 
   @override
   State<_CalendarTab> createState() => _CalendarTabState();
@@ -849,6 +1017,11 @@ class _CalendarTabState extends State<_CalendarTab> {
           Row(
             children: [
               Text('Lịch', style: Theme.of(context).textTheme.displaySmall),
+              const SizedBox(width: 8),
+              BouncyPress(
+                onTap: widget.onOpenSearch,
+                child: _RoundIconBtn(icon: Icons.search_rounded, isDark: isDark),
+              ),
               const Spacer(),
               BouncyPress(
                 onTap: () => _shiftMonth(-1),
@@ -1472,6 +1645,11 @@ class _ProfileTab extends StatelessWidget {
                   label: 'Camera',
                   granted: perms['camera'] ?? false,
                   onTap: () => repository.requestSinglePermission('camera'),
+                ),
+                _PermRow(
+                  label: 'Micro (Video / Live)',
+                  granted: perms['microphone'] ?? false,
+                  onTap: () => repository.requestSinglePermission('microphone'),
                 ),
                 _PermRow(
                   label: 'Vị trí',

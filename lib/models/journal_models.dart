@@ -77,6 +77,7 @@ class DeviceProfile {
       LensPreset(label: '1x', zoomRatio: 1.0, focalLengthMm: 23),
       LensPreset(label: '2x', zoomRatio: 2.0, focalLengthMm: 46),
       LensPreset(label: '3.7x', zoomRatio: 3.7, focalLengthMm: 85),
+      LensPreset(label: '10x', zoomRatio: 10.0, focalLengthMm: 230),
     ],
     supportsRaw: true,
     supportsHeif: true,
@@ -89,6 +90,7 @@ class DeviceProfile {
       LensPreset(label: '1x', zoomRatio: 1.0, focalLengthMm: 24),
       LensPreset(label: '2x', zoomRatio: 2.0, focalLengthMm: 48),
       LensPreset(label: '3x', zoomRatio: 3.0, focalLengthMm: 77),
+      LensPreset(label: '10x', zoomRatio: 10.0, focalLengthMm: 240),
     ],
     supportsRaw: true,
     supportsHeif: true,
@@ -100,6 +102,8 @@ class DeviceProfile {
       LensPreset(label: '0.5x', zoomRatio: 0.5, focalLengthMm: 14),
       LensPreset(label: '1x', zoomRatio: 1.0, focalLengthMm: 24),
       LensPreset(label: '2x', zoomRatio: 2.0, focalLengthMm: 48),
+      LensPreset(label: '5x', zoomRatio: 5.0, focalLengthMm: 120),
+      LensPreset(label: '10x', zoomRatio: 10.0, focalLengthMm: 240),
     ],
     supportsRaw: false,
     supportsHeif: false,
@@ -112,17 +116,27 @@ class CameraFilterPreset {
     required this.label,
     required this.swatch,
     required this.matrix,
+    this.category = 'film',
+    this.badge,
   });
 
   final String id;
   final String label;
   final List<Color> swatch;
   final List<double> matrix;
+  final String category; // 'base', 'fuji', 'film', 'mood'
+  final String? badge;
+
+  bool get isFuji => category == 'fuji';
+
+  static CameraFilterPreset byId(String id) =>
+      all.firstWhere((f) => f.id == id, orElse: () => all.first);
 
   static const List<CameraFilterPreset> all = [
     CameraFilterPreset(
       id: 'original',
       label: 'Gốc',
+      category: 'base',
       swatch: [Color(0xFF8FF0FF), Color(0xFF1D2FD1)],
       matrix: [
         1, 0, 0, 0, 0,
@@ -131,9 +145,128 @@ class CameraFilterPreset {
         0, 0, 0, 1, 0,
       ],
     ),
+    // === Fujifilm Film Simulations ===
+    CameraFilterPreset(
+      id: 'fuji_classic_chrome',
+      label: 'Classic Chrome',
+      category: 'fuji',
+      badge: 'FUJI',
+      swatch: [Color(0xFF7CA4A8), Color(0xFF3E4E56)],
+      matrix: [
+        0.92, 0.14, -0.02, 0, 4,
+        0.04, 0.90, 0.06, 0, 2,
+        -0.02, 0.12, 0.86, 0, 8,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'fuji_velvia',
+      label: 'Velvia',
+      category: 'fuji',
+      badge: 'FUJI',
+      swatch: [Color(0xFF28C76F), Color(0xFF1D52E6)],
+      matrix: [
+        1.26, -0.08, -0.04, 0, -10,
+        -0.06, 1.24, -0.04, 0, -8,
+        -0.04, -0.06, 1.28, 0, -6,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'fuji_provia',
+      label: 'Provia',
+      category: 'fuji',
+      badge: 'FUJI',
+      swatch: [Color(0xFF56CCF2), Color(0xFF2F80ED)],
+      matrix: [
+        1.08, -0.02, 0.00, 0, 2,
+        -0.01, 1.07, 0.01, 0, 2,
+        0.00, 0.02, 1.09, 0, 4,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'fuji_classic_neg',
+      label: 'Classic Neg',
+      category: 'fuji',
+      badge: 'FUJI',
+      swatch: [Color(0xFFE07A5F), Color(0xFF3D5A5E)],
+      matrix: [
+        1.14, 0.06, -0.06, 0, 2,
+        -0.02, 1.00, 0.08, 0, -2,
+        -0.08, 0.14, 0.90, 0, 6,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'fuji_astia',
+      label: 'Astia',
+      category: 'fuji',
+      badge: 'FUJI',
+      swatch: [Color(0xFFFFC3A0), Color(0xFFFFAFBD)],
+      matrix: [
+        1.10, 0.03, 0.00, 0, 8,
+        0.02, 1.04, 0.02, 0, 6,
+        0.02, 0.04, 1.04, 0, 6,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'fuji_eterna',
+      label: 'Eterna',
+      category: 'fuji',
+      badge: 'FUJI',
+      swatch: [Color(0xFF6B8E9B), Color(0xFF2C3E50)],
+      matrix: [
+        0.82, 0.14, 0.06, 0, 10,
+        0.06, 0.86, 0.10, 0, 12,
+        0.04, 0.12, 0.88, 0, 16,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'fuji_acros',
+      label: 'Acros',
+      category: 'fuji',
+      badge: 'FUJI',
+      swatch: [Color(0xFFF2F4F8), Color(0xFF151820)],
+      matrix: [
+        0.38, 0.68, 0.10, 0, -14,
+        0.38, 0.68, 0.10, 0, -14,
+        0.38, 0.68, 0.10, 0, -14,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'fuji_nostalgic_neg',
+      label: 'Nostalgic Neg',
+      category: 'fuji',
+      badge: 'FUJI',
+      swatch: [Color(0xFFF6AE63), Color(0xFF7A4E3A)],
+      matrix: [
+        1.14, 0.10, -0.02, 0, 10,
+        0.04, 0.96, 0.02, 0, 6,
+        -0.04, 0.06, 0.82, 0, 2,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    // === Classic Film & Mood Presets ===
+    CameraFilterPreset(
+      id: 'kodak_gold',
+      label: 'Kodak Gold',
+      category: 'film',
+      swatch: [Color(0xFFFFE066), Color(0xFFE68A00)],
+      matrix: [
+        1.16, 0.08, 0.00, 0, 8,
+        0.04, 1.06, -0.02, 0, 4,
+        -0.02, 0.04, 0.80, 0, -8,
+        0, 0, 0, 1, 0,
+      ],
+    ),
     CameraFilterPreset(
       id: 'warm',
       label: 'Film Ấm',
+      category: 'film',
       swatch: [Color(0xFFFFD07B), Color(0xFFE07B39)],
       matrix: [
         1.12, 0.04, 0, 0, 12,
@@ -143,30 +276,9 @@ class CameraFilterPreset {
       ],
     ),
     CameraFilterPreset(
-      id: 'mono',
-      label: 'Trắng Đen',
-      swatch: [Color(0xFFDADDE5), Color(0xFF2B2F3B)],
-      matrix: [
-        0.33, 0.59, 0.11, 0, 6,
-        0.33, 0.59, 0.11, 0, 6,
-        0.33, 0.59, 0.11, 0, 6,
-        0, 0, 0, 1, 0,
-      ],
-    ),
-    CameraFilterPreset(
-      id: 'cool',
-      label: 'Mát Dịu',
-      swatch: [Color(0xFF9BE7FF), Color(0xFF396AFC)],
-      matrix: [
-        0.90, 0, 0.04, 0, -4,
-        0, 1.02, 0.06, 0, 4,
-        0, 0.06, 1.14, 0, 12,
-        0, 0, 0, 1, 0,
-      ],
-    ),
-    CameraFilterPreset(
       id: 'vintage',
       label: 'Cổ Điển',
+      category: 'film',
       swatch: [Color(0xFFE6C99E), Color(0xFF8C6B4E)],
       matrix: [
         0.95, 0.12, 0.05, 0, 18,
@@ -176,13 +288,38 @@ class CameraFilterPreset {
       ],
     ),
     CameraFilterPreset(
+      id: 'cool',
+      label: 'Mát Dịu',
+      category: 'mood',
+      swatch: [Color(0xFF9BE7FF), Color(0xFF396AFC)],
+      matrix: [
+        0.90, 0, 0.04, 0, -4,
+        0, 1.02, 0.06, 0, 4,
+        0, 0.06, 1.14, 0, 12,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
       id: 'rosy',
       label: 'Hồng Phấn',
+      category: 'mood',
       swatch: [Color(0xFFFFB8DA), Color(0xFFB36BFF)],
       matrix: [
         1.12, 0.04, 0.06, 0, 10,
         0, 0.96, 0.04, 0, 4,
         0.04, 0, 1.08, 0, 10,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'mono',
+      label: 'Trắng Đen',
+      category: 'mood',
+      swatch: [Color(0xFFDADDE5), Color(0xFF2B2F3B)],
+      matrix: [
+        0.33, 0.59, 0.11, 0, 6,
+        0.33, 0.59, 0.11, 0, 6,
+        0.33, 0.59, 0.11, 0, 6,
         0, 0, 0, 1, 0,
       ],
     ),
@@ -283,6 +420,12 @@ class PhotoItem {
     this.driveFileId,
     this.isDeleted = false,
     this.isSample = false,
+    this.filterId = 'original',
+    this.isLivePhoto = false,
+    this.liveVideoPath,
+    this.isVideo = false,
+    this.videoPath,
+    this.durationMs = 0,
   });
 
   final String photoId;
@@ -313,6 +456,12 @@ class PhotoItem {
   final String? driveFileId;
   final bool isDeleted;
   final bool isSample;
+  final String filterId;
+  final bool isLivePhoto;
+  final String? liveVideoPath;
+  final bool isVideo;
+  final String? videoPath;
+  final int durationMs;
 
   PhotoItem copyWith({
     String? note,
@@ -351,6 +500,12 @@ class PhotoItem {
         driveFileId: driveFileId ?? this.driveFileId,
         isDeleted: isDeleted ?? this.isDeleted,
         isSample: isSample,
+        filterId: filterId,
+        isLivePhoto: isLivePhoto,
+        liveVideoPath: liveVideoPath,
+        isVideo: isVideo,
+        videoPath: videoPath,
+        durationMs: durationMs,
       );
 
   Map<String, dynamic> toJson() => {
@@ -382,6 +537,12 @@ class PhotoItem {
         'driveFileId': driveFileId,
         'isDeleted': isDeleted,
         'isSample': isSample,
+        'filterId': filterId,
+        'isLivePhoto': isLivePhoto,
+        'liveVideoPath': liveVideoPath,
+        'isVideo': isVideo,
+        'videoPath': videoPath,
+        'durationMs': durationMs,
       };
 
   factory PhotoItem.fromJson(Map<String, dynamic> json) => PhotoItem(
@@ -414,6 +575,12 @@ class PhotoItem {
         driveFileId: json['driveFileId'] as String?,
         isDeleted: json['isDeleted'] as bool? ?? false,
         isSample: json['isSample'] as bool? ?? false,
+        filterId: json['filterId'] as String? ?? 'original',
+        isLivePhoto: json['isLivePhoto'] as bool? ?? false,
+        liveVideoPath: json['liveVideoPath'] as String?,
+        isVideo: json['isVideo'] as bool? ?? false,
+        videoPath: json['videoPath'] as String?,
+        durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -531,6 +698,7 @@ class AppSettings {
     this.gridEnabled = true,
     this.lastSyncUtc,
     this.permissionsPrompted = false,
+    this.livePhotoEnabled = false,
   });
 
   final StorageMode storageMode;
@@ -544,6 +712,7 @@ class AppSettings {
   final bool gridEnabled;
   final DateTime? lastSyncUtc;
   final bool permissionsPrompted;
+  final bool livePhotoEnabled;
 
   ThemeMode get themeMode => switch (themeModeIndex) {
         1 => ThemeMode.light,
@@ -563,6 +732,7 @@ class AppSettings {
     bool? gridEnabled,
     DateTime? lastSyncUtc,
     bool? permissionsPrompted,
+    bool? livePhotoEnabled,
   }) =>
       AppSettings(
         storageMode: storageMode ?? this.storageMode,
@@ -576,6 +746,7 @@ class AppSettings {
         gridEnabled: gridEnabled ?? this.gridEnabled,
         lastSyncUtc: lastSyncUtc ?? this.lastSyncUtc,
         permissionsPrompted: permissionsPrompted ?? this.permissionsPrompted,
+        livePhotoEnabled: livePhotoEnabled ?? this.livePhotoEnabled,
       );
 
   Map<String, dynamic> toJson() => {
@@ -590,6 +761,7 @@ class AppSettings {
         'gridEnabled': gridEnabled,
         'lastSyncUtc': lastSyncUtc?.toIso8601String(),
         'permissionsPrompted': permissionsPrompted,
+        'livePhotoEnabled': livePhotoEnabled,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -615,6 +787,7 @@ class AppSettings {
       gridEnabled: json['gridEnabled'] as bool? ?? true,
       lastSyncUtc: DateTime.tryParse(json['lastSyncUtc'] as String? ?? ''),
       permissionsPrompted: json['permissionsPrompted'] as bool? ?? false,
+      livePhotoEnabled: json['livePhotoEnabled'] as bool? ?? false,
     );
   }
 }
@@ -634,4 +807,31 @@ DateTime parseDayKey(String dayKey) {
     int.tryParse(parts[1]) ?? 1,
     int.tryParse(parts[2]) ?? 1,
   );
+}
+
+String formatDurationMs(int durationMs) {
+  final totalSec = (durationMs / 1000).round().clamp(0, 36000);
+  final m = totalSec ~/ 60;
+  final s = totalSec % 60;
+  return '${m.toString().padLeft(1, '0')}:${s.toString().padLeft(2, '0')}';
+}
+
+/// Folds Vietnamese diacritics to lowercase ASCII for forgiving keyword search.
+String foldVietnamese(String input) {
+  var s = input.toLowerCase();
+  const pairs = <String, String>{
+    'àáảãạăằắẳẵặâầấẩẫậ': 'a',
+    'èéẻẽẹêềếểễệ': 'e',
+    'ìíỉĩị': 'i',
+    'òóỏõọôồốổỗộơờớởỡợ': 'o',
+    'ùúủũụưừứửữự': 'u',
+    'ỳýỷỹỵ': 'y',
+    'đ': 'd',
+  };
+  pairs.forEach((chars, replacement) {
+    for (var i = 0; i < chars.length; i++) {
+      s = s.replaceAll(chars[i], replacement);
+    }
+  });
+  return s.trim();
 }

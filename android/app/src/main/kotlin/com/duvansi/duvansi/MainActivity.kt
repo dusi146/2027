@@ -51,6 +51,10 @@ class MainActivity : FlutterFragmentActivity() {
             "com.duvansi.app/camera_view",
             DuvansiCameraViewFactory(this),
         )
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "com.duvansi.app/video_view",
+            DuvansiVideoPlayerFactory(messenger),
+        )
 
         MethodChannel(messenger, deviceChannel).setMethodCallHandler { call, result ->
             when (call.method) {
@@ -73,6 +77,7 @@ class MainActivity : FlutterFragmentActivity() {
                 "requestAll" -> {
                     val missing = mutableListOf<String>()
                     if (!hasPerm(Manifest.permission.CAMERA)) missing.add(Manifest.permission.CAMERA)
+                    if (!hasPerm(Manifest.permission.RECORD_AUDIO)) missing.add(Manifest.permission.RECORD_AUDIO)
                     if (!hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)) {
                         missing.add(Manifest.permission.ACCESS_FINE_LOCATION)
                         missing.add(Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -93,6 +98,7 @@ class MainActivity : FlutterFragmentActivity() {
                     val key = call.argument<String>("key") ?: ""
                     val perms = when (key) {
                         "camera" -> arrayOf(Manifest.permission.CAMERA)
+                        "microphone" -> arrayOf(Manifest.permission.RECORD_AUDIO)
                         "location" -> arrayOf(
                             Manifest.permission.ACCESS_FINE_LOCATION,
                             Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -205,6 +211,17 @@ class MainActivity : FlutterFragmentActivity() {
                     )
                     result.success(true)
                 }
+                "setFilter" -> {
+                    camView?.setFilter(call.argument<String>("filterId") ?: "original")
+                    result.success(true)
+                }
+                "setLivePhoto" -> {
+                    camView?.setLivePhoto(call.argument<Boolean>("enabled") ?: false)
+                    result.success(true)
+                }
+                "setMode" -> {
+                    result.success(true)
+                }
                 "restartCamera" -> {
                     camView?.startCamera()
                     result.success(true)
@@ -218,6 +235,7 @@ class MainActivity : FlutterFragmentActivity() {
                     val dayKey = call.argument<String>("dayKey") ?: "2027-01-01"
                     val filterId = call.argument<String>("filterId") ?: "original"
                     val mirrorToAlbum = call.argument<Boolean>("mirrorToAlbum") ?: false
+                    val livePhoto = call.argument<Boolean>("livePhoto") ?: false
                     val parts = dayKey.split("-")
                     val year = parts.getOrNull(0) ?: "2027"
                     val month = parts.getOrNull(1) ?: "01"
@@ -228,6 +246,7 @@ class MainActivity : FlutterFragmentActivity() {
                         outFile = outFile,
                         thumbFile = thumbFile,
                         filterId = filterId,
+                        livePhoto = livePhoto,
                         onSuccess = { meta ->
                             if (mirrorToAlbum) {
                                 try {
@@ -241,6 +260,39 @@ class MainActivity : FlutterFragmentActivity() {
                             mainHandler.post { result.error("CAPTURE_ERR", err, null) }
                         },
                     )
+                }
+                "startVideoRecording" -> {
+                    if (camView == null) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    val videoId = call.argument<String>("videoId") ?: "vid_${System.currentTimeMillis()}"
+                    val dayKey = call.argument<String>("dayKey") ?: "2027-01-01"
+                    val filterId = call.argument<String>("filterId") ?: "original"
+                    val mirrorToAlbum = call.argument<Boolean>("mirrorToAlbum") ?: false
+                    val parts = dayKey.split("-")
+                    val year = parts.getOrNull(0) ?: "2027"
+                    val month = parts.getOrNull(1) ?: "01"
+                    val outFile = File(vaultDir(), "originals/$year/$month/${dayKey}_${videoId}.mp4")
+                    val thumbFile = File(vaultDir(), "thumbs/$year/$month/${dayKey}_${videoId}_sm.jpg")
+
+                    val ok = camView.startVideoRecording(
+                        outFile = outFile,
+                        thumbFile = thumbFile,
+                        filterId = filterId,
+                        mirrorToAlbum = mirrorToAlbum,
+                        onMirror = { f -> mirrorVideoToAlbum2027(f) },
+                    )
+                    result.success(ok)
+                }
+                "stopVideoRecording" -> {
+                    if (camView == null) {
+                        result.success(null)
+                        return@setMethodCallHandler
+                    }
+                    camView.stopVideoRecording { meta ->
+                        mainHandler.post { result.success(meta) }
+                    }
                 }
                 else -> result.notImplemented()
             }
@@ -363,6 +415,7 @@ class MainActivity : FlutterFragmentActivity() {
         } else true
         return mapOf(
             "camera" to hasPerm(Manifest.permission.CAMERA),
+            "microphone" to hasPerm(Manifest.permission.RECORD_AUDIO),
             "location" to (hasPerm(Manifest.permission.ACCESS_FINE_LOCATION) ||
                 hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)),
             "notifications" to notifOk,
@@ -448,6 +501,24 @@ class MainActivity : FlutterFragmentActivity() {
             contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            contentResolver.update(uri, values, null, null)
+        }
+    }
+
+    private fun mirrorVideoToAlbum2027(videoFile: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && videoFile.exists()) {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, videoFile.name)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/2027")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return
+            contentResolver.openOutputStream(uri)?.use { out ->
+                videoFile.inputStream().use { inp -> inp.copyTo(out) }
+            }
+            values.clear()
+            values.put(MediaStore.Video.Media.IS_PENDING, 0)
             contentResolver.update(uri, values, null, null)
         }
     }

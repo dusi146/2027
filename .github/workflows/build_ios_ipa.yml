@@ -27,6 +27,15 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Extract app version
+        id: ver
+        run: |
+          FULL=$(grep '^version:' pubspec.yaml | head -n1 | awk '{print $2}')
+          NAME=${FULL%%+*}
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "full=$FULL" >> "$GITHUB_OUTPUT"
+          echo "Building Rì Cáp v$FULL"
+
       - name: Show Flutter & Xcode versions
         run: |
           flutter --version
@@ -43,12 +52,12 @@ jobs:
           rm -rf build/ios/ipa_out Payload
           mkdir -p build/ios/ipa_out Payload
           cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
-          zip -qry build/ios/ipa_out/RiCap-v1.2.1.ipa Payload
-          ls -lh build/ios/ipa_out/RiCap-v1.2.1.ipa
+          zip -qry "build/ios/ipa_out/RiCap-v${{ steps.ver.outputs.name }}.ipa" Payload
+          ls -lh "build/ios/ipa_out/RiCap-v${{ steps.ver.outputs.name }}.ipa"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: RiCap-v1.2.1-iOS-IPA
-          path: build/ios/ipa_out/RiCap-v1.2.1.ipa
+          name: RiCap-v${{ steps.ver.outputs.name }}-iOS-IPA
+          path: build/ios/ipa_out/RiCap-v${{ steps.ver.outputs.name }}.ipa
           retention-days: 30

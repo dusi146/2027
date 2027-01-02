@@ -3,20 +3,22 @@ import '../models/journal_models.dart';
 import 'photo_file_loader_stub.dart'
     if (dart.library.io) 'photo_file_loader_io.dart';
 
-/// Displays the real local vault photo (when captured on native hardware)
-/// or a rich luminous gradient artwork for web/sample previews.
+/// Displays the real local vault photo/video thumbnail (when captured on native hardware)
+/// or a rich luminous gradient artwork for web/sample previews, plus Live & Video badges.
 class PhotoArt extends StatelessWidget {
   const PhotoArt({
     super.key,
     required this.photo,
     this.borderRadius = 22,
     this.showLensBadge = false,
+    this.showMediaBadge = true,
     this.useThumb = true,
   });
 
   final PhotoItem photo;
   final double borderRadius;
   final bool showLensBadge;
+  final bool showMediaBadge;
   final bool useThumb;
 
   @override
@@ -39,6 +41,69 @@ class PhotoArt extends StatelessWidget {
               b: Color(photo.gradientB),
               seed: photo.photoId.hashCode,
             ),
+          if (showMediaBadge && photo.isVideo)
+            Positioned(
+              left: 8,
+              top: 8,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.56),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.play_arrow_rounded, size: 12, color: Colors.white),
+                    if (photo.durationMs > 0) ...[
+                      const SizedBox(width: 2),
+                      Text(
+                        formatDurationMs(photo.durationMs),
+                        style: const TextStyle(
+                          fontFamily: 'BeVietnamPro',
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            )
+          else if (showMediaBadge && photo.isLivePhoto)
+            Positioned(
+              left: 8,
+              top: 8,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.48),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: const Color(0xFFFFCF5C).withValues(alpha: 0.8),
+                    width: 0.8,
+                  ),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.motion_photos_on_rounded, size: 10.5, color: Color(0xFFFFCF5C)),
+                    SizedBox(width: 2.5),
+                    Text(
+                      'LIVE',
+                      style: TextStyle(
+                        fontFamily: 'BeVietnamPro',
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.4,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (showLensBadge)
             Positioned(
               left: 10,
@@ -50,7 +115,9 @@ class PhotoArt extends StatelessWidget {
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
-                  '${photo.lensLabel} · ${photo.focalLengthMm}mm',
+                  photo.filterId != 'original'
+                      ? '${photo.lensLabel} · ${CameraFilterPreset.byId(photo.filterId).label}'
+                      : '${photo.lensLabel} · ${photo.focalLengthMm}mm',
                   style: const TextStyle(
                     fontFamily: 'BeVietnamPro',
                     fontSize: 10.5,
