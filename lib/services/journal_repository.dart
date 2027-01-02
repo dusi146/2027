@@ -203,6 +203,12 @@ class JournalRepository extends ChangeNotifier {
     await _syncReminderSchedule();
   }
 
+  Future<void> updateCameraPreferences(AppSettings Function(AppSettings) updater) async {
+    _settings = updater(_settings);
+    notifyListeners();
+    await _persist();
+  }
+
   Future<void> addReminder(ReminderRule rule) async {
     final list = [..._settings.reminders, rule];
     await updateSettings(_settings.copyWith(reminders: list));
@@ -247,12 +253,14 @@ class JournalRepository extends ChangeNotifier {
         '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}',
         if (p.isVideo) 'video quay clip',
         if (p.isLivePhoto) 'live dong motion',
+        if (p.isMakeup) 'chup bu makeup',
       ].join(' '));
       return q.split(RegExp(r'\s+')).every((tok) => tok.isEmpty || haystack.contains(tok));
     }).toList();
   }
 
-  /// Captures a real photo (optionally Live/Motion photo) into the private vault and attaches GPS.
+  /// Captures a real photo (optionally Live/Motion photo) into the private vault.
+  /// When [targetDayKey] is a past day, saves as a catch-up (`Chụp bù`) entry.
   Future<PhotoItem?> captureTodayPhoto({
     required LensPreset lens,
     required String aspectRatio,
@@ -264,9 +272,16 @@ class JournalRepository extends ChangeNotifier {
     required List<String> tags,
     required bool setAsCover,
     bool livePhoto = false,
+    String? targetDayKey,
   }) async {
     final now = DateTime.now();
-    final dk = formatDayKey(now);
+    final today = formatDayKey(now);
+    final dk = (targetDayKey != null && targetDayKey.isNotEmpty) ? targetDayKey : today;
+    final isMakeup = dk != today;
+    final targetDate = isMakeup ? parseDayKey(dk) : now;
+    final captureDt = isMakeup
+        ? DateTime(targetDate.year, targetDate.month, targetDate.day, now.hour, now.minute, now.second)
+        : now;
     final photoId = 'ph_${now.millisecondsSinceEpoch}_${math.Random().nextInt(999)}';
 
     final locFuture = _settings.saveLocation
@@ -299,7 +314,7 @@ class JournalRepository extends ChangeNotifier {
     final photo = PhotoItem(
       photoId: photoId,
       dayKey: dk,
-      capturedAtUtc: now.toUtc(),
+      capturedAtUtc: captureDt.toUtc(),
       note: note.trim(),
       mood: mood,
       tags: tags,
@@ -325,9 +340,10 @@ class JournalRepository extends ChangeNotifier {
       filterId: filterId,
       isLivePhoto: hasLive,
       liveVideoPath: hasLive ? livePath : null,
+      isMakeup: isMakeup,
     );
 
-    await _appendCapturedItem(photo, dk, now, note, mood, tags, setAsCover);
+    await _appendCapturedItem(photo, dk, captureDt, note, mood, tags, setAsCover, cancelToday: !isMakeup);
     return photo;
   }
 
@@ -344,6 +360,11 @@ class JournalRepository extends ChangeNotifier {
     required bool setAsCover,
   }) async {
     final now = DateTime.now();
+    final isMakeup = dayKey != formatDayKey(now);
+    final targetDate = isMakeup ? parseDayKey(dayKey) : now;
+    final captureDt = isMakeup
+        ? DateTime(targetDate.year, targetDate.month, targetDate.day, now.hour, now.minute, now.second)
+        : now;
     final loc = _settings.saveLocation
         ? await DuvansiNativeBridge.getCurrentLocation()
         : null;
@@ -352,7 +373,7 @@ class JournalRepository extends ChangeNotifier {
     final item = PhotoItem(
       photoId: videoId,
       dayKey: dayKey,
-      capturedAtUtc: now.toUtc(),
+      capturedAtUtc: captureDt.toUtc(),
       mood: MoodType.happy,
       aspectRatio: aspectRatio,
       qualityHigh: qualityHigh,
@@ -375,8 +396,18 @@ class JournalRepository extends ChangeNotifier {
       isVideo: true,
       videoPath: videoPath,
       durationMs: (native['durationMs'] as num?)?.toInt() ?? 0,
+      isMakeup: isMakeup,
     );
-    await _appendCapturedItem(item, dayKey, now, '', MoodType.happy, const [], setAsCover);
+    await _appendCapturedItem(
+      item,
+      dayKey,
+      captureDt,
+      '',
+      MoodType.happy,
+      const [],
+      setAsCover,
+      cancelToday: !isMakeup,
+    );
     return item;
   }
 
@@ -387,8 +418,9 @@ class JournalRepository extends ChangeNotifier {
     String note,
     MoodType mood,
     List<String> tags,
-    bool setAsCover,
-  ) async {
+    bool setAsCover, {
+    bool cancelToday = true,
+  }) async {
     _photos.add(photo);
     final existing = _days[dk];
     if (existing == null) {
@@ -412,7 +444,9 @@ class JournalRepository extends ChangeNotifier {
 
     notifyListeners();
     await _persist();
-    await DuvansiNativeBridge.cancelTodayReminders();
+    if (cancelToday) {
+      await DuvansiNativeBridge.cancelTodayReminders();
+    }
   }
 
   Future<void> setCoverPhoto(String dayKey, String photoId) async {
@@ -534,6 +568,16 @@ class JournalRepository extends ChangeNotifier {
       gridEnabled: _settings.gridEnabled,
       lastSyncUtc: _settings.lastSyncUtc,
       permissionsPrompted: _settings.permissionsPrompted,
+      livePhotoEnabled: _settings.livePhotoEnabled,
+      lastFilterId: _settings.lastFilterId,
+      lastFilterCategory: _settings.lastFilterCategory,
+      lastAspectRatio: _settings.lastAspectRatio,
+      lastFlashMode: _settings.lastFlashMode,
+      lastTimerSec: _settings.lastTimerSec,
+      lastEvBias: _settings.lastEvBias,
+      lastZoomRatio: _settings.lastZoomRatio,
+      lastCameraMode: _settings.lastCameraMode,
+      lastFrontCamera: _settings.lastFrontCamera,
     );
     notifyListeners();
     await _persist();

@@ -229,6 +229,10 @@ import UserNotifications
       case "switchFacing":
         camView?.switchFacing()
         result(true)
+      case "setFacing":
+        let front = args?["front"] as? Bool ?? false
+        camView?.setFacing(front: front)
+        result(true)
       case "focusAt":
         let nx = args?["nx"] as? Double ?? 0.5
         let ny = args?["ny"] as? Double ?? 0.5
@@ -511,7 +515,7 @@ enum DuvansiFilters {
     switch filterId {
     case "fuji_classic_chrome":
       filter.setValue(vec(0.92, 0.14, -0.02), forKey: "inputRVector")
-      filter.setValue(vec(0.04, 0.90, 0.06), forKey: "inputGVector")
+      filter.setValue(vec(0.04, 0.9, 0.06), forKey: "inputGVector")
       filter.setValue(vec(-0.02, 0.12, 0.86), forKey: "inputBVector")
       filter.setValue(bias(4, 2, 8), forKey: "inputBiasVector")
     case "fuji_velvia":
@@ -520,60 +524,140 @@ enum DuvansiFilters {
       filter.setValue(vec(-0.04, -0.06, 1.28), forKey: "inputBVector")
       filter.setValue(bias(-10, -8, -6), forKey: "inputBiasVector")
     case "fuji_provia":
-      filter.setValue(vec(1.08, -0.02, 0.00), forKey: "inputRVector")
+      filter.setValue(vec(1.08, -0.02, 0), forKey: "inputRVector")
       filter.setValue(vec(-0.01, 1.07, 0.01), forKey: "inputGVector")
-      filter.setValue(vec(0.00, 0.02, 1.09), forKey: "inputBVector")
+      filter.setValue(vec(0, 0.02, 1.09), forKey: "inputBVector")
       filter.setValue(bias(2, 2, 4), forKey: "inputBiasVector")
     case "fuji_classic_neg":
       filter.setValue(vec(1.14, 0.06, -0.06), forKey: "inputRVector")
-      filter.setValue(vec(-0.02, 1.00, 0.08), forKey: "inputGVector")
-      filter.setValue(vec(-0.08, 0.14, 0.90), forKey: "inputBVector")
+      filter.setValue(vec(-0.02, 1.0, 0.08), forKey: "inputGVector")
+      filter.setValue(vec(-0.08, 0.14, 0.9), forKey: "inputBVector")
       filter.setValue(bias(2, -2, 6), forKey: "inputBiasVector")
     case "fuji_astia":
-      filter.setValue(vec(1.10, 0.03, 0.00), forKey: "inputRVector")
+      filter.setValue(vec(1.1, 0.03, 0), forKey: "inputRVector")
       filter.setValue(vec(0.02, 1.04, 0.02), forKey: "inputGVector")
       filter.setValue(vec(0.02, 0.04, 1.04), forKey: "inputBVector")
       filter.setValue(bias(8, 6, 6), forKey: "inputBiasVector")
     case "fuji_eterna":
       filter.setValue(vec(0.82, 0.14, 0.06), forKey: "inputRVector")
-      filter.setValue(vec(0.06, 0.86, 0.10), forKey: "inputGVector")
+      filter.setValue(vec(0.06, 0.86, 0.1), forKey: "inputGVector")
       filter.setValue(vec(0.04, 0.12, 0.88), forKey: "inputBVector")
       filter.setValue(bias(10, 12, 16), forKey: "inputBiasVector")
     case "fuji_acros":
-      filter.setValue(vec(0.38, 0.68, 0.10), forKey: "inputRVector")
-      filter.setValue(vec(0.38, 0.68, 0.10), forKey: "inputGVector")
-      filter.setValue(vec(0.38, 0.68, 0.10), forKey: "inputBVector")
+      filter.setValue(vec(0.38, 0.68, 0.1), forKey: "inputRVector")
+      filter.setValue(vec(0.38, 0.68, 0.1), forKey: "inputGVector")
+      filter.setValue(vec(0.38, 0.68, 0.1), forKey: "inputBVector")
       filter.setValue(bias(-14, -14, -14), forKey: "inputBiasVector")
     case "fuji_nostalgic_neg":
-      filter.setValue(vec(1.14, 0.10, -0.02), forKey: "inputRVector")
+      filter.setValue(vec(1.14, 0.1, -0.02), forKey: "inputRVector")
       filter.setValue(vec(0.04, 0.96, 0.02), forKey: "inputGVector")
       filter.setValue(vec(-0.04, 0.06, 0.82), forKey: "inputBVector")
       filter.setValue(bias(10, 6, 2), forKey: "inputBiasVector")
+    case "leica_vivid":
+      filter.setValue(vec(1.2, -0.06, -0.02), forKey: "inputRVector")
+      filter.setValue(vec(-0.04, 1.16, -0.02), forKey: "inputGVector")
+      filter.setValue(vec(-0.02, -0.04, 1.18), forKey: "inputBVector")
+      filter.setValue(bias(-6, -6, -4), forKey: "inputBiasVector")
+    case "leica_natural":
+      filter.setValue(vec(1.05, 0.02, -0.01), forKey: "inputRVector")
+      filter.setValue(vec(0.01, 1.02, 0), forKey: "inputGVector")
+      filter.setValue(vec(-0.02, 0.03, 0.98), forKey: "inputBVector")
+      filter.setValue(bias(0, 0, 2), forKey: "inputBiasVector")
+    case "leica_mono":
+      filter.setValue(vec(0.42, 0.62, 0.14), forKey: "inputRVector")
+      filter.setValue(vec(0.42, 0.62, 0.14), forKey: "inputGVector")
+      filter.setValue(vec(0.42, 0.62, 0.14), forKey: "inputBVector")
+      filter.setValue(bias(-22, -22, -22), forKey: "inputBiasVector")
+    case "leica_brass":
+      filter.setValue(vec(1.12, 0.08, -0.04), forKey: "inputRVector")
+      filter.setValue(vec(0.04, 1.02, -0.02), forKey: "inputGVector")
+      filter.setValue(vec(-0.04, 0.02, 0.82), forKey: "inputBVector")
+      filter.setValue(bias(6, 2, -6), forKey: "inputBiasVector")
+    case "ricoh_positive":
+      filter.setValue(vec(1.18, 0.04, -0.08), forKey: "inputRVector")
+      filter.setValue(vec(-0.02, 1.12, 0.02), forKey: "inputGVector")
+      filter.setValue(vec(-0.06, 0.08, 1.02), forKey: "inputBVector")
+      filter.setValue(bias(-10, -6, -8), forKey: "inputBiasVector")
+    case "ricoh_hibw":
+      filter.setValue(vec(0.46, 0.72, 0.16), forKey: "inputRVector")
+      filter.setValue(vec(0.46, 0.72, 0.16), forKey: "inputGVector")
+      filter.setValue(vec(0.46, 0.72, 0.16), forKey: "inputBVector")
+      filter.setValue(bias(-36, -36, -36), forKey: "inputBiasVector")
+    case "ricoh_retro":
+      filter.setValue(vec(0.92, 0.08, 0.02), forKey: "inputRVector")
+      filter.setValue(vec(0.04, 1.08, 0.04), forKey: "inputGVector")
+      filter.setValue(vec(0.02, 0.08, 0.88), forKey: "inputBVector")
+      filter.setValue(bias(4, 8, 2), forKey: "inputBiasVector")
+    case "sony_fl":
+      filter.setValue(vec(1.06, 0.04, -0.04), forKey: "inputRVector")
+      filter.setValue(vec(-0.02, 1.04, 0.04), forKey: "inputGVector")
+      filter.setValue(vec(-0.04, 0.06, 1.1), forKey: "inputBVector")
+      filter.setValue(bias(6, 4, 10), forKey: "inputBiasVector")
+    case "sony_in":
+      filter.setValue(vec(0.92, 0.1, 0.04), forKey: "inputRVector")
+      filter.setValue(vec(0.04, 0.9, 0.06), forKey: "inputGVector")
+      filter.setValue(vec(0.02, 0.08, 0.88), forKey: "inputBVector")
+      filter.setValue(bias(14, 14, 18), forKey: "inputBiasVector")
+    case "sony_nt":
+      filter.setValue(vec(0.96, 0.05, 0.02), forKey: "inputRVector")
+      filter.setValue(vec(0.02, 0.98, 0.02), forKey: "inputGVector")
+      filter.setValue(vec(0.02, 0.04, 0.96), forKey: "inputBVector")
+      filter.setValue(bias(4, 4, 6), forKey: "inputBiasVector")
     case "kodak_gold":
-      filter.setValue(vec(1.16, 0.08, 0.00), forKey: "inputRVector")
+      filter.setValue(vec(1.16, 0.08, 0), forKey: "inputRVector")
       filter.setValue(vec(0.04, 1.06, -0.02), forKey: "inputGVector")
-      filter.setValue(vec(-0.02, 0.04, 0.80), forKey: "inputBVector")
+      filter.setValue(vec(-0.02, 0.04, 0.8), forKey: "inputBVector")
       filter.setValue(bias(8, 4, -8), forKey: "inputBiasVector")
+    case "kodak_portra":
+      filter.setValue(vec(1.08, 0.06, 0.02), forKey: "inputRVector")
+      filter.setValue(vec(0.02, 1.02, 0.02), forKey: "inputGVector")
+      filter.setValue(vec(0, 0.04, 0.92), forKey: "inputBVector")
+      filter.setValue(bias(10, 8, 6), forKey: "inputBiasVector")
+    case "kodak_ektar":
+      filter.setValue(vec(1.24, -0.06, -0.04), forKey: "inputRVector")
+      filter.setValue(vec(-0.04, 1.16, -0.02), forKey: "inputGVector")
+      filter.setValue(vec(-0.04, -0.04, 1.22), forKey: "inputBVector")
+      filter.setValue(bias(-8, -6, -4), forKey: "inputBiasVector")
+    case "kodak_trix":
+      filter.setValue(vec(0.36, 0.62, 0.14), forKey: "inputRVector")
+      filter.setValue(vec(0.36, 0.62, 0.14), forKey: "inputGVector")
+      filter.setValue(vec(0.36, 0.62, 0.14), forKey: "inputBVector")
+      filter.setValue(bias(-10, -10, -10), forKey: "inputBiasVector")
+    case "nikon_rich":
+      filter.setValue(vec(1.14, 0.04, -0.02), forKey: "inputRVector")
+      filter.setValue(vec(0.02, 1.08, 0), forKey: "inputGVector")
+      filter.setValue(vec(-0.04, 0.02, 0.94), forKey: "inputBVector")
+      filter.setValue(bias(4, 2, -4), forKey: "inputBiasVector")
+    case "nikon_bleach":
+      filter.setValue(vec(0.78, 0.28, 0.1), forKey: "inputRVector")
+      filter.setValue(vec(0.22, 0.82, 0.12), forKey: "inputGVector")
+      filter.setValue(vec(0.2, 0.26, 0.72), forKey: "inputBVector")
+      filter.setValue(bias(-16, -16, -14), forKey: "inputBiasVector")
+    case "hasselblad_hncs":
+      filter.setValue(vec(1.06, 0.02, -0.01), forKey: "inputRVector")
+      filter.setValue(vec(0.01, 1.04, 0.01), forKey: "inputGVector")
+      filter.setValue(vec(-0.01, 0.02, 1.05), forKey: "inputBVector")
+      filter.setValue(bias(3, 2, 3), forKey: "inputBiasVector")
+    case "cine_teal":
+      filter.setValue(vec(1.18, 0.04, -0.08), forKey: "inputRVector")
+      filter.setValue(vec(0.02, 1.0, 0.06), forKey: "inputGVector")
+      filter.setValue(vec(-0.1, 0.14, 1.16), forKey: "inputBVector")
+      filter.setValue(bias(4, 2, 10), forKey: "inputBiasVector")
     case "warm":
       filter.setValue(vec(1.12, 0.04, 0), forKey: "inputRVector")
       filter.setValue(vec(0.02, 1.04, 0), forKey: "inputGVector")
       filter.setValue(vec(0, 0, 0.88), forKey: "inputBVector")
       filter.setValue(bias(12, 6, -6), forKey: "inputBiasVector")
-    case "mono":
-      filter.setValue(vec(0.33, 0.59, 0.11), forKey: "inputRVector")
-      filter.setValue(vec(0.33, 0.59, 0.11), forKey: "inputGVector")
-      filter.setValue(vec(0.33, 0.59, 0.11), forKey: "inputBVector")
-      filter.setValue(bias(6, 6, 6), forKey: "inputBiasVector")
+    case "vintage":
+      filter.setValue(vec(0.95, 0.12, 0.05), forKey: "inputRVector")
+      filter.setValue(vec(0.06, 0.9, 0.04), forKey: "inputGVector")
+      filter.setValue(vec(0.02, 0.08, 0.78), forKey: "inputBVector")
+      filter.setValue(bias(18, 14, 10), forKey: "inputBiasVector")
     case "cool":
-      filter.setValue(vec(0.90, 0, 0.04), forKey: "inputRVector")
+      filter.setValue(vec(0.9, 0, 0.04), forKey: "inputRVector")
       filter.setValue(vec(0, 1.02, 0.06), forKey: "inputGVector")
       filter.setValue(vec(0, 0.06, 1.14), forKey: "inputBVector")
       filter.setValue(bias(-4, 4, 12), forKey: "inputBiasVector")
-    case "vintage":
-      filter.setValue(vec(0.95, 0.12, 0.05), forKey: "inputRVector")
-      filter.setValue(vec(0.06, 0.90, 0.04), forKey: "inputGVector")
-      filter.setValue(vec(0.02, 0.08, 0.78), forKey: "inputBVector")
-      filter.setValue(bias(18, 14, 10), forKey: "inputBiasVector")
     case "rosy":
       filter.setValue(vec(1.12, 0.04, 0.06), forKey: "inputRVector")
       filter.setValue(vec(0, 0.96, 0.04), forKey: "inputGVector")
@@ -771,9 +855,6 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
       if self.session.canAddOutput(self.photoOutput) {
         self.session.addOutput(self.photoOutput)
         self.photoOutput.maxPhotoQualityPrioritization = .quality
-        if self.photoOutput.isLivePhotoCaptureSupported {
-          self.photoOutput.isLivePhotoCaptureEnabled = true
-        }
         if #available(iOS 16.0, *) {
           if let dims = device.activeFormat.supportedMaxPhotoDimensions.max(by: {
             Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height)
@@ -781,6 +862,11 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
             self.photoOutput.maxPhotoDimensions = dims
           }
         }
+        // Enable native Apple Live Photo (requires movieOutput NOT to be attached in photo mode)
+        if self.photoOutput.isLivePhotoCaptureSupported {
+          self.photoOutput.isLivePhotoCaptureEnabled = true
+        }
+        self.syncConnection(self.photoOutput.connection(with: .video))
       }
 
       self.videoDataOutput.alwaysDiscardsLateVideoFrames = true
@@ -790,23 +876,30 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
       if self.session.canAddOutput(self.videoDataOutput) {
         self.session.addOutput(self.videoDataOutput)
         self.videoDataOutput.setSampleBufferDelegate(self, queue: self.videoQueue)
-        if let conn = self.videoDataOutput.connection(with: .video) {
-          conn.videoOrientation = .portrait
-          conn.isVideoMirrored = (self.position == .front)
-        }
+        self.syncConnection(self.videoDataOutput.connection(with: .video))
       }
 
-      if self.session.canAddOutput(self.movieOutput) {
+      // Attach movieOutput ONLY when user switches to Video mode so Live Photo works reliably
+      if self.activeMode == "video", self.session.canAddOutput(self.movieOutput) {
         self.session.addOutput(self.movieOutput)
-        if let conn = self.movieOutput.connection(with: .video), conn.isVideoOrientationSupported {
-          conn.videoOrientation = .portrait
-        }
+        self.syncConnection(self.movieOutput.connection(with: .video))
       }
 
       self.session.commitConfiguration()
       self.isConfigured = true
       self.session.startRunning()
       self.applyZoomOnQueue(self.pendingZoom, animated: false)
+    }
+  }
+
+  private func syncConnection(_ conn: AVCaptureConnection?) {
+    guard let conn = conn else { return }
+    if conn.isVideoOrientationSupported {
+      conn.videoOrientation = .portrait
+    }
+    if conn.isVideoMirroringSupported {
+      conn.automaticallyAdjustsVideoMirroring = false
+      conn.isVideoMirrored = (self.position == .front)
     }
   }
 
@@ -892,6 +985,14 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
 
   func setLivePhoto(_ enabled: Bool) {
     livePhotoEnabled = enabled
+    sessionQueue.async { [weak self] in
+      guard let self = self, self.isConfigured, self.activeMode == "photo" else { return }
+      if enabled && self.photoOutput.isLivePhotoCaptureSupported && !self.photoOutput.isLivePhotoCaptureEnabled {
+        self.session.beginConfiguration()
+        self.photoOutput.isLivePhotoCaptureEnabled = true
+        self.session.commitConfiguration()
+      }
+    }
   }
 
   func setMode(_ mode: String) {
@@ -909,7 +1010,13 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
         } else if self.session.canSetSessionPreset(.high) {
           self.session.sessionPreset = .high
         }
+        if !self.session.outputs.contains(self.movieOutput), self.session.canAddOutput(self.movieOutput) {
+          self.session.addOutput(self.movieOutput)
+        }
       } else {
+        if self.session.outputs.contains(self.movieOutput) {
+          self.session.removeOutput(self.movieOutput)
+        }
         if self.session.canSetSessionPreset(.photo) {
           self.session.sessionPreset = .photo
         }
@@ -917,14 +1024,9 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
           self.photoOutput.isLivePhotoCaptureEnabled = true
         }
       }
-      if let conn = self.videoDataOutput.connection(with: .video), conn.isVideoOrientationSupported {
-        conn.videoOrientation = .portrait
-        conn.isVideoMirrored = (self.position == .front)
-      }
-      if let conn = self.movieOutput.connection(with: .video), conn.isVideoOrientationSupported {
-        conn.videoOrientation = .portrait
-        conn.isVideoMirrored = (self.position == .front)
-      }
+      self.syncConnection(self.photoOutput.connection(with: .video))
+      self.syncConnection(self.videoDataOutput.connection(with: .video))
+      self.syncConnection(self.movieOutput.connection(with: .video))
       self.session.commitConfiguration()
       self.applyZoomOnQueue(self.pendingZoom, animated: false)
     }
@@ -933,6 +1035,12 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
   func setConfig(aspectRatio: String, qualityHigh: Bool) {
     self.qualityHigh = qualityHigh
     _ = aspectRatio
+  }
+
+  func setFacing(front: Bool) {
+    let target: AVCaptureDevice.Position = front ? .front : .back
+    if target == position { return }
+    switchFacing()
   }
 
   func switchFacing() {
@@ -950,14 +1058,12 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
         self.currentDevice = device
         self.currentInput = input
       }
-      if let conn = self.videoDataOutput.connection(with: .video) {
-        if conn.isVideoOrientationSupported { conn.videoOrientation = .portrait }
-        if conn.isVideoMirroringSupported { conn.isVideoMirrored = (self.position == .front) }
+      if self.activeMode == "photo", self.photoOutput.isLivePhotoCaptureSupported {
+        self.photoOutput.isLivePhotoCaptureEnabled = true
       }
-      if let conn = self.movieOutput.connection(with: .video) {
-        if conn.isVideoOrientationSupported { conn.videoOrientation = .portrait }
-        if conn.isVideoMirroringSupported { conn.isVideoMirrored = (self.position == .front) }
-      }
+      self.syncConnection(self.photoOutput.connection(with: .video))
+      self.syncConnection(self.videoDataOutput.connection(with: .video))
+      self.syncConnection(self.movieOutput.connection(with: .video))
       self.session.commitConfiguration()
       self.applyZoomOnQueue(self.position == .front ? 1.0 : self.pendingZoom, animated: false)
     }
@@ -1075,15 +1181,27 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
 
     sessionQueue.async { [weak self] in
       guard let self = self else { return }
+      self.syncConnection(self.photoOutput.connection(with: .video))
       let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
       settings.photoQualityPrioritization = .quality
       if self.photoOutput.supportedFlashModes.contains(self.flashMode) {
         settings.flashMode = self.flashMode
       }
-      if wantLive, let movURL = liveMovURL {
+      if wantLive,
+         self.photoOutput.isLivePhotoCaptureEnabled,
+         let movURL = liveMovURL {
         try? FileManager.default.createDirectory(at: movURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: movURL)
         settings.livePhotoMovieFileURL = movURL
+        if let codec = self.photoOutput.availableLivePhotoVideoCodecTypes.first(where: { $0 == .h264 })
+            ?? self.photoOutput.availableLivePhotoVideoCodecTypes.first {
+          settings.livePhotoVideoCodecType = codec
+        }
+      } else if self.expectingLiveMovie {
+        self.captureLock.lock()
+        self.expectingLiveMovie = false
+        self.liveMovieDone = true
+        self.captureLock.unlock()
       }
       self.photoOutput.capturePhoto(with: settings, delegate: self)
     }
@@ -1471,9 +1589,14 @@ final class DuvansiVideoPlayerView: NSObject, FlutterPlatformView {
     let muted = params["muted"] as? Bool ?? false
 
     if !path.isEmpty && FileManager.default.fileExists(atPath: path) {
+      if !muted {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
+      }
       let item = AVPlayerItem(url: URL(fileURLWithPath: path))
       let p = AVPlayer(playerItem: item)
       p.isMuted = muted
+      p.automaticallyWaitsToMinimizeStalling = false
       let layer = AVPlayerLayer(player: p)
       layer.videoGravity = .resizeAspectFill
       layer.frame = container.bounds

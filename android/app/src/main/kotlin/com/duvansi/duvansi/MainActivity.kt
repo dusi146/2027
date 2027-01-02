@@ -203,6 +203,11 @@ class MainActivity : FlutterFragmentActivity() {
                     camView?.switchLensFacing()
                     result.success(true)
                 }
+                "setFacing" -> {
+                    val front = call.argument<Boolean>("front") ?: false
+                    camView?.setFacing(front)
+                    result.success(true)
+                }
                 "focusAt" -> {
                     camView?.focusAt(
                         (call.argument<Double>("nx") ?: 0.5).toFloat(),

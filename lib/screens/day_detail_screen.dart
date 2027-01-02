@@ -223,6 +223,8 @@ class _DayDetailScreenState extends State<DayDetailScreen> {
             _ExifRow(label: 'Độ phân giải', value: '${photo.width} × ${photo.height}'),
             _ExifRow(label: 'Dung lượng', value: formatBytes(photo.sizeBytes)),
             _ExifRow(label: 'Thời gian', value: timeStr),
+            if (photo.isMakeup)
+              const _ExifRow(label: 'Ghi nhận', value: 'Chụp bù'),
             _ExifRow(label: 'Đồng bộ', value: photo.syncState.label),
           ],
         ),

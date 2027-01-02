@@ -73,13 +73,18 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
     value: 1.0,
   );
 
+  String? _cameraTargetDayKey;
+
   late final AnimationController _cameraCtrl = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 520),
     reverseDuration: const Duration(milliseconds: 420),
   )..addStatusListener((status) {
       if (status == AnimationStatus.dismissed && mounted) {
-        setState(() => _cameraMounted = false);
+        setState(() {
+          _cameraMounted = false;
+          _cameraTargetDayKey = null;
+        });
       }
     });
 
@@ -90,9 +95,12 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
     super.dispose();
   }
 
-  void _openCamera() {
+  void _openCamera({String? targetDayKey}) {
     HapticFeedback.mediumImpact();
-    setState(() => _cameraMounted = true);
+    setState(() {
+      _cameraTargetDayKey = targetDayKey;
+      _cameraMounted = true;
+    });
     _cameraCtrl.forward();
   }
 
@@ -151,6 +159,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
             repository: widget.repository,
             vibe: vibe,
             onOpenSearch: _openSearch,
+            onMakeupCapture: (dk) => _openCamera(targetDayKey: dk),
           ),
         ),
       2 => _SplitFly(
@@ -324,6 +333,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
                 CameraOverlay(
                   repository: widget.repository,
                   progress: _cameraCtrl,
+                  targetDayKey: _cameraTargetDayKey,
                   onClose: _closeCamera,
                 ),
             ],
@@ -1183,11 +1193,13 @@ class _CalendarTab extends StatefulWidget {
     required this.repository,
     required this.vibe,
     required this.onOpenSearch,
+    required this.onMakeupCapture,
   });
 
   final JournalRepository repository;
   final DuvansiVibe vibe;
   final VoidCallback onOpenSearch;
+  final ValueChanged<String> onMakeupCapture;
 
   @override
   State<_CalendarTab> createState() => _CalendarTabState();
@@ -1202,6 +1214,80 @@ class _CalendarTabState extends State<_CalendarTab> {
     setState(() => _month = DateTime(_month.year, _month.month + delta));
   }
 
+  void _openMakeupSheet(String dk) {
+    HapticFeedback.selectionClick();
+    final dt = parseDayKey(dk);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: const EdgeInsets.fromLTRB(22, 14, 22, 28),
+        decoration: BoxDecoration(
+          color: isDark ? DuvansiColors.cardDark : DuvansiColors.cardLight,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 42,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              'Chụp bù ngày ${dt.day}/${dt.month}/${dt.year}',
+              style: Theme.of(ctx).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Ngày này chưa có ảnh. Mở camera để bổ sung 1 khoảnh khắc vào lịch nhé.',
+              style: Theme.of(ctx).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 20),
+            BouncyPress(
+              onTap: () {
+                Navigator.pop(ctx);
+                widget.onMakeupCapture(dk);
+              },
+              child: Container(
+                height: 52,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [widget.vibe.primary, widget.vibe.secondary],
+                  ),
+                  borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+                ),
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.camera_alt_rounded, color: Colors.white, size: 20),
+                    SizedBox(width: 8),
+                    Text(
+                      'Mở camera chụp bù',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -1209,6 +1295,19 @@ class _CalendarTabState extends State<_CalendarTab> {
     final firstWeekday = DateTime(_month.year, _month.month, 1).weekday;
     final leadingEmpty = firstWeekday - 1;
     final timeline = widget.repository.activePhotos;
+    final now = DateTime.now();
+    final todayDate = DateTime(now.year, now.month, now.day);
+
+    final missedKeys = <String>[];
+    for (int d = 1; d <= daysInMonth; d++) {
+      final dt = DateTime(_month.year, _month.month, d);
+      if (dt.isBefore(todayDate)) {
+        final dk = formatDayKey(dt);
+        if (widget.repository.coverForDay(dk) == null) {
+          missedKeys.add(dk);
+        }
+      }
+    }
 
     return SafeArea(
       bottom: false,
@@ -1251,7 +1350,53 @@ class _CalendarTabState extends State<_CalendarTab> {
             activeGradient: LinearGradient(colors: [widget.vibe.primary, widget.vibe.secondary]),
             onChanged: (i) => setState(() => _viewMode = i),
           ),
-          const SizedBox(height: 18),
+          if (_viewMode == 0 && missedKeys.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            BouncyPress(
+              onTap: () => _openMakeupSheet(missedKeys.last),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: DuvansiColors.amber.withValues(alpha: isDark ? 0.16 : 0.12),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: DuvansiColors.amber.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.history_rounded,
+                      size: 17,
+                      color: DuvansiColors.amber,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '${missedKeys.length} ngày bỏ lỡ trong T${_month.month}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: DuvansiColors.amber,
+                        ),
+                      ),
+                    ),
+                    const Text(
+                      'Chụp bù',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: DuvansiColors.amber,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    const Icon(Icons.chevron_right_rounded, size: 17, color: DuvansiColors.amber),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 300),
             child: _viewMode == 0
@@ -1294,11 +1439,11 @@ class _CalendarTabState extends State<_CalendarTab> {
                             final dayPhotos = widget.repository.photosForDay(dk);
                             final cover = widget.repository.coverForDay(dk);
                             final isToday = dk == widget.repository.todayKey;
+                            final isMissed = cover == null && dt.isBefore(todayDate);
 
                             return BouncyPress(
-                              onTap: cover == null
-                                  ? null
-                                  : () => Navigator.push(
+                              onTap: cover != null
+                                  ? () => Navigator.push(
                                         context,
                                         MaterialPageRoute<void>(
                                           builder: (_) => DayDetailScreen(
@@ -1306,7 +1451,10 @@ class _CalendarTabState extends State<_CalendarTab> {
                                             dayKey: dk,
                                           ),
                                         ),
-                                      ),
+                                      )
+                                  : (isToday
+                                      ? () => widget.onMakeupCapture(dk)
+                                      : (isMissed ? () => _openMakeupSheet(dk) : null)),
                               child: Container(
                                 decoration: BoxDecoration(
                                   borderRadius: BorderRadius.circular(14),
@@ -1317,7 +1465,12 @@ class _CalendarTabState extends State<_CalendarTab> {
                                       : null,
                                   border: isToday
                                       ? Border.all(color: widget.vibe.primary, width: 2)
-                                      : null,
+                                      : (isMissed
+                                          ? Border.all(
+                                              color: DuvansiColors.amber.withValues(alpha: 0.42),
+                                              width: 1,
+                                            )
+                                          : null),
                                 ),
                                 child: Stack(
                                   fit: StackFit.expand,
@@ -1335,10 +1488,27 @@ class _CalendarTabState extends State<_CalendarTab> {
                                           fontWeight: FontWeight.w700,
                                           color: cover != null
                                               ? Colors.white
-                                              : (isToday ? widget.vibe.primary : null),
+                                              : (isToday
+                                                  ? widget.vibe.primary
+                                                  : (isMissed
+                                                      ? DuvansiColors.amber
+                                                      : null)),
                                         ),
                                       ),
                                     ),
+                                    if (isMissed)
+                                      const Positioned(
+                                        bottom: 4,
+                                        left: 0,
+                                        right: 0,
+                                        child: Center(
+                                          child: Icon(
+                                            Icons.add_rounded,
+                                            size: 10,
+                                            color: DuvansiColors.amber,
+                                          ),
+                                        ),
+                                      ),
                                     if (dayPhotos.length > 1)
                                       Positioned(
                                         right: 3,

@@ -237,6 +237,13 @@ class DuvansiCameraView(
         startCamera()
     }
 
+    fun setFacing(front: Boolean) {
+        val target = if (front) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+        if (target == lensFacing) return
+        lensFacing = target
+        startCamera()
+    }
+
     fun focusAt(nx: Float, ny: Float, lock: Boolean) {
         val cam = camera ?: return
         val factory = previewView.meteringPointFactory
@@ -311,7 +318,13 @@ class DuvansiCameraView(
             }
         }
 
-        val outputOptions = ImageCapture.OutputFileOptions.Builder(outFile).build()
+        val isFront = (lensFacing == CameraSelector.LENS_FACING_FRONT)
+        val metadata = ImageCapture.Metadata().apply {
+            isReversedHorizontal = isFront
+        }
+        val outputOptions = ImageCapture.OutputFileOptions.Builder(outFile)
+            .setMetadata(metadata)
+            .build()
         capture.takePicture(
             outputOptions,
             captureExecutor,
@@ -327,11 +340,12 @@ class DuvansiCameraView(
                         val expTime = exif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME)
                         val shutterStr = formatShutter(expTime)
 
-                        if (filterId != "original") {
+                        // Always normalize front-camera flip & orientation so saved JPEG matches preview 1:1
+                        if (filterId != "original" || isFront) {
                             bakeFilterToFile(outFile, orientation, filterId)
                         }
 
-                        // Decode bounded thumbnail & fix rotation
+                        // Decode bounded thumbnail & fix rotation/flip
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeFile(outFile.absolutePath, bounds)
                         var w = bounds.outWidth
@@ -340,20 +354,21 @@ class DuvansiCameraView(
                         val bmpOpts = BitmapFactory.Options().apply { inSampleSize = sample }
                         var bmp = BitmapFactory.decodeFile(outFile.absolutePath, bmpOpts)
                         if (bmp != null) {
-                            val rot = if (filterId != "original") 0f else when (orientation) {
-                                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                                else -> 0f
-                            }
-                            if (rot != 0f) {
-                                val m = Matrix().apply { postRotate(rot) }
-                                val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
-                                if (rotated !== bmp) bmp.recycle()
-                                bmp = rotated
-                                val tmp = w
-                                w = h
-                                h = tmp
+                            if (filterId == "original" && !isFront) {
+                                val transformed = applyExifTransform(bmp, orientation)
+                                if (transformed !== bmp) {
+                                    bmp.recycle()
+                                    bmp = transformed
+                                }
+                                if (orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+                                    orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+                                    orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+                                    orientation == ExifInterface.ORIENTATION_TRANSVERSE
+                                ) {
+                                    val tmp = w
+                                    w = h
+                                    h = tmp
+                                }
                             }
                             val targetW = 480
                             val targetH = (targetW.toFloat() * bmp.height / maxOf(1, bmp.width)).toInt().coerceAtLeast(1)
@@ -558,23 +573,42 @@ class DuvansiCameraView(
         return out
     }
 
+    private fun applyExifTransform(src: Bitmap, orientation: Int): Bitmap {
+        val m = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> m.setScale(-1f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> m.setRotate(180f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
+                m.setRotate(180f)
+                m.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                m.setRotate(90f)
+                m.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_ROTATE_90 -> m.setRotate(90f)
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                m.setRotate(-90f)
+                m.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_ROTATE_270 -> m.setRotate(-90f)
+            else -> return src
+        }
+        return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+    }
+
     private fun bakeFilterToFile(file: File, orientation: Int, filterId: String) {
         val raw = BitmapFactory.decodeFile(file.absolutePath) ?: return
-        val rot = when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-            else -> 0f
-        }
-        val oriented = if (rot != 0f) {
-            val m = Matrix().apply { postRotate(rot) }
-            val r = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
-            if (r !== raw) raw.recycle()
-            r
-        } else raw
+        val oriented = applyExifTransform(raw, orientation)
+        if (oriented !== raw) raw.recycle()
 
-        val out = applyFilterToBitmap(oriented, filterId)
-        oriented.recycle()
+        val out = if (filterId == "original") {
+            oriented
+        } else {
+            val filtered = applyFilterToBitmap(oriented, filterId)
+            oriented.recycle()
+            filtered
+        }
 
         FileOutputStream(file).use { fos ->
             out.compress(Bitmap.CompressFormat.JPEG, if (qualityHigh) 95 else 84, fos)
@@ -584,88 +618,184 @@ class DuvansiCameraView(
 
     private fun matrixForFilter(filterId: String): FloatArray = when (filterId) {
         "fuji_classic_chrome" -> floatArrayOf(
-            0.92f, 0.14f, -0.02f, 0f, 4f,
-            0.04f, 0.90f, 0.06f, 0f, 2f,
-            -0.02f, 0.12f, 0.86f, 0f, 8f,
-            0f, 0f, 0f, 1f, 0f,
+            0.92f, 0.14f, -0.02f, 0.0f, 4.0f,
+            0.04f, 0.9f, 0.06f, 0.0f, 2.0f,
+            -0.02f, 0.12f, 0.86f, 0.0f, 8.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
         )
         "fuji_velvia" -> floatArrayOf(
-            1.26f, -0.08f, -0.04f, 0f, -10f,
-            -0.06f, 1.24f, -0.04f, 0f, -8f,
-            -0.04f, -0.06f, 1.28f, 0f, -6f,
-            0f, 0f, 0f, 1f, 0f,
+            1.26f, -0.08f, -0.04f, 0.0f, -10.0f,
+            -0.06f, 1.24f, -0.04f, 0.0f, -8.0f,
+            -0.04f, -0.06f, 1.28f, 0.0f, -6.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
         )
         "fuji_provia" -> floatArrayOf(
-            1.08f, -0.02f, 0.00f, 0f, 2f,
-            -0.01f, 1.07f, 0.01f, 0f, 2f,
-            0.00f, 0.02f, 1.09f, 0f, 4f,
-            0f, 0f, 0f, 1f, 0f,
+            1.08f, -0.02f, 0.0f, 0.0f, 2.0f,
+            -0.01f, 1.07f, 0.01f, 0.0f, 2.0f,
+            0.0f, 0.02f, 1.09f, 0.0f, 4.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
         )
         "fuji_classic_neg" -> floatArrayOf(
-            1.14f, 0.06f, -0.06f, 0f, 2f,
-            -0.02f, 1.00f, 0.08f, 0f, -2f,
-            -0.08f, 0.14f, 0.90f, 0f, 6f,
-            0f, 0f, 0f, 1f, 0f,
+            1.14f, 0.06f, -0.06f, 0.0f, 2.0f,
+            -0.02f, 1.0f, 0.08f, 0.0f, -2.0f,
+            -0.08f, 0.14f, 0.9f, 0.0f, 6.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
         )
         "fuji_astia" -> floatArrayOf(
-            1.10f, 0.03f, 0.00f, 0f, 8f,
-            0.02f, 1.04f, 0.02f, 0f, 6f,
-            0.02f, 0.04f, 1.04f, 0f, 6f,
-            0f, 0f, 0f, 1f, 0f,
+            1.1f, 0.03f, 0.0f, 0.0f, 8.0f,
+            0.02f, 1.04f, 0.02f, 0.0f, 6.0f,
+            0.02f, 0.04f, 1.04f, 0.0f, 6.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
         )
         "fuji_eterna" -> floatArrayOf(
-            0.82f, 0.14f, 0.06f, 0f, 10f,
-            0.06f, 0.86f, 0.10f, 0f, 12f,
-            0.04f, 0.12f, 0.88f, 0f, 16f,
-            0f, 0f, 0f, 1f, 0f,
+            0.82f, 0.14f, 0.06f, 0.0f, 10.0f,
+            0.06f, 0.86f, 0.1f, 0.0f, 12.0f,
+            0.04f, 0.12f, 0.88f, 0.0f, 16.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
         )
         "fuji_acros" -> floatArrayOf(
-            0.38f, 0.68f, 0.10f, 0f, -14f,
-            0.38f, 0.68f, 0.10f, 0f, -14f,
-            0.38f, 0.68f, 0.10f, 0f, -14f,
-            0f, 0f, 0f, 1f, 0f,
+            0.38f, 0.68f, 0.1f, 0.0f, -14.0f,
+            0.38f, 0.68f, 0.1f, 0.0f, -14.0f,
+            0.38f, 0.68f, 0.1f, 0.0f, -14.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
         )
         "fuji_nostalgic_neg" -> floatArrayOf(
-            1.14f, 0.10f, -0.02f, 0f, 10f,
-            0.04f, 0.96f, 0.02f, 0f, 6f,
-            -0.04f, 0.06f, 0.82f, 0f, 2f,
-            0f, 0f, 0f, 1f, 0f,
+            1.14f, 0.1f, -0.02f, 0.0f, 10.0f,
+            0.04f, 0.96f, 0.02f, 0.0f, 6.0f,
+            -0.04f, 0.06f, 0.82f, 0.0f, 2.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "leica_vivid" -> floatArrayOf(
+            1.2f, -0.06f, -0.02f, 0.0f, -6.0f,
+            -0.04f, 1.16f, -0.02f, 0.0f, -6.0f,
+            -0.02f, -0.04f, 1.18f, 0.0f, -4.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "leica_natural" -> floatArrayOf(
+            1.05f, 0.02f, -0.01f, 0.0f, 0.0f,
+            0.01f, 1.02f, 0.0f, 0.0f, 0.0f,
+            -0.02f, 0.03f, 0.98f, 0.0f, 2.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "leica_mono" -> floatArrayOf(
+            0.42f, 0.62f, 0.14f, 0.0f, -22.0f,
+            0.42f, 0.62f, 0.14f, 0.0f, -22.0f,
+            0.42f, 0.62f, 0.14f, 0.0f, -22.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "leica_brass" -> floatArrayOf(
+            1.12f, 0.08f, -0.04f, 0.0f, 6.0f,
+            0.04f, 1.02f, -0.02f, 0.0f, 2.0f,
+            -0.04f, 0.02f, 0.82f, 0.0f, -6.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "ricoh_positive" -> floatArrayOf(
+            1.18f, 0.04f, -0.08f, 0.0f, -10.0f,
+            -0.02f, 1.12f, 0.02f, 0.0f, -6.0f,
+            -0.06f, 0.08f, 1.02f, 0.0f, -8.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "ricoh_hibw" -> floatArrayOf(
+            0.46f, 0.72f, 0.16f, 0.0f, -36.0f,
+            0.46f, 0.72f, 0.16f, 0.0f, -36.0f,
+            0.46f, 0.72f, 0.16f, 0.0f, -36.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "ricoh_retro" -> floatArrayOf(
+            0.92f, 0.08f, 0.02f, 0.0f, 4.0f,
+            0.04f, 1.08f, 0.04f, 0.0f, 8.0f,
+            0.02f, 0.08f, 0.88f, 0.0f, 2.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "sony_fl" -> floatArrayOf(
+            1.06f, 0.04f, -0.04f, 0.0f, 6.0f,
+            -0.02f, 1.04f, 0.04f, 0.0f, 4.0f,
+            -0.04f, 0.06f, 1.1f, 0.0f, 10.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "sony_in" -> floatArrayOf(
+            0.92f, 0.1f, 0.04f, 0.0f, 14.0f,
+            0.04f, 0.9f, 0.06f, 0.0f, 14.0f,
+            0.02f, 0.08f, 0.88f, 0.0f, 18.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "sony_nt" -> floatArrayOf(
+            0.96f, 0.05f, 0.02f, 0.0f, 4.0f,
+            0.02f, 0.98f, 0.02f, 0.0f, 4.0f,
+            0.02f, 0.04f, 0.96f, 0.0f, 6.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
         )
         "kodak_gold" -> floatArrayOf(
-            1.16f, 0.08f, 0.00f, 0f, 8f,
-            0.04f, 1.06f, -0.02f, 0f, 4f,
-            -0.02f, 0.04f, 0.80f, 0f, -8f,
-            0f, 0f, 0f, 1f, 0f,
+            1.16f, 0.08f, 0.0f, 0.0f, 8.0f,
+            0.04f, 1.06f, -0.02f, 0.0f, 4.0f,
+            -0.02f, 0.04f, 0.8f, 0.0f, -8.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "kodak_portra" -> floatArrayOf(
+            1.08f, 0.06f, 0.02f, 0.0f, 10.0f,
+            0.02f, 1.02f, 0.02f, 0.0f, 8.0f,
+            0.0f, 0.04f, 0.92f, 0.0f, 6.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "kodak_ektar" -> floatArrayOf(
+            1.24f, -0.06f, -0.04f, 0.0f, -8.0f,
+            -0.04f, 1.16f, -0.02f, 0.0f, -6.0f,
+            -0.04f, -0.04f, 1.22f, 0.0f, -4.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "kodak_trix" -> floatArrayOf(
+            0.36f, 0.62f, 0.14f, 0.0f, -10.0f,
+            0.36f, 0.62f, 0.14f, 0.0f, -10.0f,
+            0.36f, 0.62f, 0.14f, 0.0f, -10.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "nikon_rich" -> floatArrayOf(
+            1.14f, 0.04f, -0.02f, 0.0f, 4.0f,
+            0.02f, 1.08f, 0.0f, 0.0f, 2.0f,
+            -0.04f, 0.02f, 0.94f, 0.0f, -4.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "nikon_bleach" -> floatArrayOf(
+            0.78f, 0.28f, 0.1f, 0.0f, -16.0f,
+            0.22f, 0.82f, 0.12f, 0.0f, -16.0f,
+            0.2f, 0.26f, 0.72f, 0.0f, -14.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "hasselblad_hncs" -> floatArrayOf(
+            1.06f, 0.02f, -0.01f, 0.0f, 3.0f,
+            0.01f, 1.04f, 0.01f, 0.0f, 2.0f,
+            -0.01f, 0.02f, 1.05f, 0.0f, 3.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "cine_teal" -> floatArrayOf(
+            1.18f, 0.04f, -0.08f, 0.0f, 4.0f,
+            0.02f, 1.0f, 0.06f, 0.0f, 2.0f,
+            -0.1f, 0.14f, 1.16f, 0.0f, 10.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
         )
         "warm" -> floatArrayOf(
-            1.12f, 0.04f, 0f, 0f, 12f,
-            0.02f, 1.04f, 0f, 0f, 6f,
-            0f, 0f, 0.88f, 0f, -6f,
-            0f, 0f, 0f, 1f, 0f,
-        )
-        "mono" -> floatArrayOf(
-            0.33f, 0.59f, 0.11f, 0f, 6f,
-            0.33f, 0.59f, 0.11f, 0f, 6f,
-            0.33f, 0.59f, 0.11f, 0f, 6f,
-            0f, 0f, 0f, 1f, 0f,
-        )
-        "cool" -> floatArrayOf(
-            0.90f, 0f, 0.04f, 0f, -4f,
-            0f, 1.02f, 0.06f, 0f, 4f,
-            0f, 0.06f, 1.14f, 0f, 12f,
-            0f, 0f, 0f, 1f, 0f,
+            1.12f, 0.04f, 0.0f, 0.0f, 12.0f,
+            0.02f, 1.04f, 0.0f, 0.0f, 6.0f,
+            0.0f, 0.0f, 0.88f, 0.0f, -6.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
         )
         "vintage" -> floatArrayOf(
-            0.95f, 0.12f, 0.05f, 0f, 18f,
-            0.06f, 0.90f, 0.04f, 0f, 14f,
-            0.02f, 0.08f, 0.78f, 0f, 10f,
-            0f, 0f, 0f, 1f, 0f,
+            0.95f, 0.12f, 0.05f, 0.0f, 18.0f,
+            0.06f, 0.9f, 0.04f, 0.0f, 14.0f,
+            0.02f, 0.08f, 0.78f, 0.0f, 10.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        )
+        "cool" -> floatArrayOf(
+            0.9f, 0.0f, 0.04f, 0.0f, -4.0f,
+            0.0f, 1.02f, 0.06f, 0.0f, 4.0f,
+            0.0f, 0.06f, 1.14f, 0.0f, 12.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
         )
         "rosy" -> floatArrayOf(
-            1.12f, 0.04f, 0.06f, 0f, 10f,
-            0f, 0.96f, 0.04f, 0f, 4f,
-            0.04f, 0f, 1.08f, 0f, 10f,
-            0f, 0f, 0f, 1f, 0f,
+            1.12f, 0.04f, 0.06f, 0.0f, 10.0f,
+            0.0f, 0.96f, 0.04f, 0.0f, 4.0f,
+            0.04f, 0.0f, 1.08f, 0.0f, 10.0f,
+            0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
         )
         else -> floatArrayOf(
             1f, 0f, 0f, 0f, 0f,

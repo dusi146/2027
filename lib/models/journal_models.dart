@@ -145,7 +145,6 @@ class CameraFilterPreset {
         0, 0, 0, 1, 0,
       ],
     ),
-    // === Fujifilm Film Simulations ===
     CameraFilterPreset(
       id: 'fuji_classic_chrome',
       label: 'Classic Chrome',
@@ -154,7 +153,7 @@ class CameraFilterPreset {
       swatch: [Color(0xFF7CA4A8), Color(0xFF3E4E56)],
       matrix: [
         0.92, 0.14, -0.02, 0, 4,
-        0.04, 0.90, 0.06, 0, 2,
+        0.04, 0.9, 0.06, 0, 2,
         -0.02, 0.12, 0.86, 0, 8,
         0, 0, 0, 1, 0,
       ],
@@ -179,9 +178,9 @@ class CameraFilterPreset {
       badge: 'FUJI',
       swatch: [Color(0xFF56CCF2), Color(0xFF2F80ED)],
       matrix: [
-        1.08, -0.02, 0.00, 0, 2,
+        1.08, -0.02, 0, 0, 2,
         -0.01, 1.07, 0.01, 0, 2,
-        0.00, 0.02, 1.09, 0, 4,
+        0, 0.02, 1.09, 0, 4,
         0, 0, 0, 1, 0,
       ],
     ),
@@ -193,8 +192,8 @@ class CameraFilterPreset {
       swatch: [Color(0xFFE07A5F), Color(0xFF3D5A5E)],
       matrix: [
         1.14, 0.06, -0.06, 0, 2,
-        -0.02, 1.00, 0.08, 0, -2,
-        -0.08, 0.14, 0.90, 0, 6,
+        -0.02, 1.0, 0.08, 0, -2,
+        -0.08, 0.14, 0.9, 0, 6,
         0, 0, 0, 1, 0,
       ],
     ),
@@ -205,7 +204,7 @@ class CameraFilterPreset {
       badge: 'FUJI',
       swatch: [Color(0xFFFFC3A0), Color(0xFFFFAFBD)],
       matrix: [
-        1.10, 0.03, 0.00, 0, 8,
+        1.1, 0.03, 0, 0, 8,
         0.02, 1.04, 0.02, 0, 6,
         0.02, 0.04, 1.04, 0, 6,
         0, 0, 0, 1, 0,
@@ -219,7 +218,7 @@ class CameraFilterPreset {
       swatch: [Color(0xFF6B8E9B), Color(0xFF2C3E50)],
       matrix: [
         0.82, 0.14, 0.06, 0, 10,
-        0.06, 0.86, 0.10, 0, 12,
+        0.06, 0.86, 0.1, 0, 12,
         0.04, 0.12, 0.88, 0, 16,
         0, 0, 0, 1, 0,
       ],
@@ -231,9 +230,9 @@ class CameraFilterPreset {
       badge: 'FUJI',
       swatch: [Color(0xFFF2F4F8), Color(0xFF151820)],
       matrix: [
-        0.38, 0.68, 0.10, 0, -14,
-        0.38, 0.68, 0.10, 0, -14,
-        0.38, 0.68, 0.10, 0, -14,
+        0.38, 0.68, 0.1, 0, -14,
+        0.38, 0.68, 0.1, 0, -14,
+        0.38, 0.68, 0.1, 0, -14,
         0, 0, 0, 1, 0,
       ],
     ),
@@ -244,29 +243,250 @@ class CameraFilterPreset {
       badge: 'FUJI',
       swatch: [Color(0xFFF6AE63), Color(0xFF7A4E3A)],
       matrix: [
-        1.14, 0.10, -0.02, 0, 10,
+        1.14, 0.1, -0.02, 0, 10,
         0.04, 0.96, 0.02, 0, 6,
         -0.04, 0.06, 0.82, 0, 2,
         0, 0, 0, 1, 0,
       ],
     ),
-    // === Classic Film & Mood Presets ===
+    CameraFilterPreset(
+      id: 'leica_vivid',
+      label: 'Leica Vivid',
+      category: 'leica',
+      badge: 'LEICA',
+      swatch: [Color(0xFFE53935), Color(0xFF263238)],
+      matrix: [
+        1.2, -0.06, -0.02, 0, -6,
+        -0.04, 1.16, -0.02, 0, -6,
+        -0.02, -0.04, 1.18, 0, -4,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'leica_natural',
+      label: 'Leica Natural',
+      category: 'leica',
+      badge: 'LEICA',
+      swatch: [Color(0xFFBCAAA4), Color(0xFF3E2723)],
+      matrix: [
+        1.05, 0.02, -0.01, 0, 0,
+        0.01, 1.02, 0, 0, 0,
+        -0.02, 0.03, 0.98, 0, 2,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'leica_mono',
+      label: 'Monochrom',
+      category: 'leica',
+      badge: 'LEICA',
+      swatch: [Color(0xFFE0E0E0), Color(0xFF0A0A0D)],
+      matrix: [
+        0.42, 0.62, 0.14, 0, -22,
+        0.42, 0.62, 0.14, 0, -22,
+        0.42, 0.62, 0.14, 0, -22,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'leica_brass',
+      label: 'Leica Brass',
+      category: 'leica',
+      badge: 'LEICA',
+      swatch: [Color(0xFFD4AF37), Color(0xFF3B2F2F)],
+      matrix: [
+        1.12, 0.08, -0.04, 0, 6,
+        0.04, 1.02, -0.02, 0, 2,
+        -0.04, 0.02, 0.82, 0, -6,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'ricoh_positive',
+      label: 'Positive Film',
+      category: 'ricoh',
+      badge: 'GR',
+      swatch: [Color(0xFF4E8C7F), Color(0xFF1F2D36)],
+      matrix: [
+        1.18, 0.04, -0.08, 0, -10,
+        -0.02, 1.12, 0.02, 0, -6,
+        -0.06, 0.08, 1.02, 0, -8,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'ricoh_hibw',
+      label: 'Hi-Contrast BW',
+      category: 'ricoh',
+      badge: 'GR',
+      swatch: [Color(0xFFFFFFFF), Color(0xFF000000)],
+      matrix: [
+        0.46, 0.72, 0.16, 0, -36,
+        0.46, 0.72, 0.16, 0, -36,
+        0.46, 0.72, 0.16, 0, -36,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'ricoh_retro',
+      label: 'GR Retro Green',
+      category: 'ricoh',
+      badge: 'GR',
+      swatch: [Color(0xFF7FA682), Color(0xFF283B2E)],
+      matrix: [
+        0.92, 0.08, 0.02, 0, 4,
+        0.04, 1.08, 0.04, 0, 8,
+        0.02, 0.08, 0.88, 0, 2,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'sony_fl',
+      label: 'Sony FL Film',
+      category: 'sony',
+      badge: 'SONY',
+      swatch: [Color(0xFF6A8CAF), Color(0xFF364156)],
+      matrix: [
+        1.06, 0.04, -0.04, 0, 6,
+        -0.02, 1.04, 0.04, 0, 4,
+        -0.04, 0.06, 1.1, 0, 10,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'sony_in',
+      label: 'Sony IN Instant',
+      category: 'sony',
+      badge: 'SONY',
+      swatch: [Color(0xFFC9ADA7), Color(0xFF4A4E69)],
+      matrix: [
+        0.92, 0.1, 0.04, 0, 14,
+        0.04, 0.9, 0.06, 0, 14,
+        0.02, 0.08, 0.88, 0, 18,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'sony_nt',
+      label: 'Sony NT Soft',
+      category: 'sony',
+      badge: 'SONY',
+      swatch: [Color(0xFF9FB8AD), Color(0xFF47585C)],
+      matrix: [
+        0.96, 0.05, 0.02, 0, 4,
+        0.02, 0.98, 0.02, 0, 4,
+        0.02, 0.04, 0.96, 0, 6,
+        0, 0, 0, 1, 0,
+      ],
+    ),
     CameraFilterPreset(
       id: 'kodak_gold',
       label: 'Kodak Gold',
-      category: 'film',
+      category: 'kodak',
+      badge: 'KODAK',
       swatch: [Color(0xFFFFE066), Color(0xFFE68A00)],
       matrix: [
-        1.16, 0.08, 0.00, 0, 8,
+        1.16, 0.08, 0, 0, 8,
         0.04, 1.06, -0.02, 0, 4,
-        -0.02, 0.04, 0.80, 0, -8,
+        -0.02, 0.04, 0.8, 0, -8,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'kodak_portra',
+      label: 'Portra 400',
+      category: 'kodak',
+      badge: 'KODAK',
+      swatch: [Color(0xFFF5CBA7), Color(0xFFA98467)],
+      matrix: [
+        1.08, 0.06, 0.02, 0, 10,
+        0.02, 1.02, 0.02, 0, 8,
+        0, 0.04, 0.92, 0, 6,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'kodak_ektar',
+      label: 'Ektar 100',
+      category: 'kodak',
+      badge: 'KODAK',
+      swatch: [Color(0xFFFF6B6B), Color(0xFF2B6CB0)],
+      matrix: [
+        1.24, -0.06, -0.04, 0, -8,
+        -0.04, 1.16, -0.02, 0, -6,
+        -0.04, -0.04, 1.22, 0, -4,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'kodak_trix',
+      label: 'Tri-X 400',
+      category: 'kodak',
+      badge: 'KODAK',
+      swatch: [Color(0xFFDADDE5), Color(0xFF1F232B)],
+      matrix: [
+        0.36, 0.62, 0.14, 0, -10,
+        0.36, 0.62, 0.14, 0, -10,
+        0.36, 0.62, 0.14, 0, -10,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'nikon_rich',
+      label: 'Nikon Rich',
+      category: 'nikon',
+      badge: 'NIKON',
+      swatch: [Color(0xFFFFC107), Color(0xFF263238)],
+      matrix: [
+        1.14, 0.04, -0.02, 0, 4,
+        0.02, 1.08, 0, 0, 2,
+        -0.04, 0.02, 0.94, 0, -4,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'nikon_bleach',
+      label: 'Bleach Bypass',
+      category: 'nikon',
+      badge: 'NIKON',
+      swatch: [Color(0xFF90A4AE), Color(0xFF212121)],
+      matrix: [
+        0.78, 0.28, 0.1, 0, -16,
+        0.22, 0.82, 0.12, 0, -16,
+        0.2, 0.26, 0.72, 0, -14,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'hasselblad_hncs',
+      label: 'HNCS Natural',
+      category: 'nikon',
+      badge: 'HASS',
+      swatch: [Color(0xFFFF7043), Color(0xFF1E88E5)],
+      matrix: [
+        1.06, 0.02, -0.01, 0, 3,
+        0.01, 1.04, 0.01, 0, 2,
+        -0.01, 0.02, 1.05, 0, 3,
+        0, 0, 0, 1, 0,
+      ],
+    ),
+    CameraFilterPreset(
+      id: 'cine_teal',
+      label: 'Teal & Orange',
+      category: 'nikon',
+      badge: 'CINE',
+      swatch: [Color(0xFFFF9F43), Color(0xFF00A8B5)],
+      matrix: [
+        1.18, 0.04, -0.08, 0, 4,
+        0.02, 1.0, 0.06, 0, 2,
+        -0.1, 0.14, 1.16, 0, 10,
         0, 0, 0, 1, 0,
       ],
     ),
     CameraFilterPreset(
       id: 'warm',
       label: 'Film Ấm',
-      category: 'film',
+      category: 'mood',
       swatch: [Color(0xFFFFD07B), Color(0xFFE07B39)],
       matrix: [
         1.12, 0.04, 0, 0, 12,
@@ -278,11 +498,11 @@ class CameraFilterPreset {
     CameraFilterPreset(
       id: 'vintage',
       label: 'Cổ Điển',
-      category: 'film',
+      category: 'mood',
       swatch: [Color(0xFFE6C99E), Color(0xFF8C6B4E)],
       matrix: [
         0.95, 0.12, 0.05, 0, 18,
-        0.06, 0.90, 0.04, 0, 14,
+        0.06, 0.9, 0.04, 0, 14,
         0.02, 0.08, 0.78, 0, 10,
         0, 0, 0, 1, 0,
       ],
@@ -293,7 +513,7 @@ class CameraFilterPreset {
       category: 'mood',
       swatch: [Color(0xFF9BE7FF), Color(0xFF396AFC)],
       matrix: [
-        0.90, 0, 0.04, 0, -4,
+        0.9, 0, 0.04, 0, -4,
         0, 1.02, 0.06, 0, 4,
         0, 0.06, 1.14, 0, 12,
         0, 0, 0, 1, 0,
@@ -308,18 +528,6 @@ class CameraFilterPreset {
         1.12, 0.04, 0.06, 0, 10,
         0, 0.96, 0.04, 0, 4,
         0.04, 0, 1.08, 0, 10,
-        0, 0, 0, 1, 0,
-      ],
-    ),
-    CameraFilterPreset(
-      id: 'mono',
-      label: 'Trắng Đen',
-      category: 'mood',
-      swatch: [Color(0xFFDADDE5), Color(0xFF2B2F3B)],
-      matrix: [
-        0.33, 0.59, 0.11, 0, 6,
-        0.33, 0.59, 0.11, 0, 6,
-        0.33, 0.59, 0.11, 0, 6,
         0, 0, 0, 1, 0,
       ],
     ),
@@ -426,6 +634,7 @@ class PhotoItem {
     this.isVideo = false,
     this.videoPath,
     this.durationMs = 0,
+    this.isMakeup = false,
   });
 
   final String photoId;
@@ -462,6 +671,7 @@ class PhotoItem {
   final bool isVideo;
   final String? videoPath;
   final int durationMs;
+  final bool isMakeup;
 
   PhotoItem copyWith({
     String? note,
@@ -506,6 +716,7 @@ class PhotoItem {
         isVideo: isVideo,
         videoPath: videoPath,
         durationMs: durationMs,
+        isMakeup: isMakeup,
       );
 
   Map<String, dynamic> toJson() => {
@@ -543,6 +754,7 @@ class PhotoItem {
         'isVideo': isVideo,
         'videoPath': videoPath,
         'durationMs': durationMs,
+        'isMakeup': isMakeup,
       };
 
   factory PhotoItem.fromJson(Map<String, dynamic> json) => PhotoItem(
@@ -581,6 +793,7 @@ class PhotoItem {
         isVideo: json['isVideo'] as bool? ?? false,
         videoPath: json['videoPath'] as String?,
         durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
+        isMakeup: json['isMakeup'] as bool? ?? false,
       );
 }
 
@@ -699,6 +912,15 @@ class AppSettings {
     this.lastSyncUtc,
     this.permissionsPrompted = false,
     this.livePhotoEnabled = false,
+    this.lastFilterId = 'original',
+    this.lastFilterCategory = 'all',
+    this.lastAspectRatio = '4:3',
+    this.lastFlashMode = 'auto',
+    this.lastTimerSec = 0,
+    this.lastEvBias = 0.0,
+    this.lastZoomRatio = 1.0,
+    this.lastCameraMode = 'photo',
+    this.lastFrontCamera = false,
   });
 
   final StorageMode storageMode;
@@ -713,6 +935,15 @@ class AppSettings {
   final DateTime? lastSyncUtc;
   final bool permissionsPrompted;
   final bool livePhotoEnabled;
+  final String lastFilterId;
+  final String lastFilterCategory;
+  final String lastAspectRatio;
+  final String lastFlashMode;
+  final int lastTimerSec;
+  final double lastEvBias;
+  final double lastZoomRatio;
+  final String lastCameraMode;
+  final bool lastFrontCamera;
 
   ThemeMode get themeMode => switch (themeModeIndex) {
         1 => ThemeMode.light,
@@ -733,6 +964,15 @@ class AppSettings {
     DateTime? lastSyncUtc,
     bool? permissionsPrompted,
     bool? livePhotoEnabled,
+    String? lastFilterId,
+    String? lastFilterCategory,
+    String? lastAspectRatio,
+    String? lastFlashMode,
+    int? lastTimerSec,
+    double? lastEvBias,
+    double? lastZoomRatio,
+    String? lastCameraMode,
+    bool? lastFrontCamera,
   }) =>
       AppSettings(
         storageMode: storageMode ?? this.storageMode,
@@ -747,6 +987,15 @@ class AppSettings {
         lastSyncUtc: lastSyncUtc ?? this.lastSyncUtc,
         permissionsPrompted: permissionsPrompted ?? this.permissionsPrompted,
         livePhotoEnabled: livePhotoEnabled ?? this.livePhotoEnabled,
+        lastFilterId: lastFilterId ?? this.lastFilterId,
+        lastFilterCategory: lastFilterCategory ?? this.lastFilterCategory,
+        lastAspectRatio: lastAspectRatio ?? this.lastAspectRatio,
+        lastFlashMode: lastFlashMode ?? this.lastFlashMode,
+        lastTimerSec: lastTimerSec ?? this.lastTimerSec,
+        lastEvBias: lastEvBias ?? this.lastEvBias,
+        lastZoomRatio: lastZoomRatio ?? this.lastZoomRatio,
+        lastCameraMode: lastCameraMode ?? this.lastCameraMode,
+        lastFrontCamera: lastFrontCamera ?? this.lastFrontCamera,
       );
 
   Map<String, dynamic> toJson() => {
@@ -762,6 +1011,15 @@ class AppSettings {
         'lastSyncUtc': lastSyncUtc?.toIso8601String(),
         'permissionsPrompted': permissionsPrompted,
         'livePhotoEnabled': livePhotoEnabled,
+        'lastFilterId': lastFilterId,
+        'lastFilterCategory': lastFilterCategory,
+        'lastAspectRatio': lastAspectRatio,
+        'lastFlashMode': lastFlashMode,
+        'lastTimerSec': lastTimerSec,
+        'lastEvBias': lastEvBias,
+        'lastZoomRatio': lastZoomRatio,
+        'lastCameraMode': lastCameraMode,
+        'lastFrontCamera': lastFrontCamera,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -788,6 +1046,15 @@ class AppSettings {
       lastSyncUtc: DateTime.tryParse(json['lastSyncUtc'] as String? ?? ''),
       permissionsPrompted: json['permissionsPrompted'] as bool? ?? false,
       livePhotoEnabled: json['livePhotoEnabled'] as bool? ?? false,
+      lastFilterId: json['lastFilterId'] as String? ?? 'original',
+      lastFilterCategory: json['lastFilterCategory'] as String? ?? 'all',
+      lastAspectRatio: json['lastAspectRatio'] as String? ?? '4:3',
+      lastFlashMode: json['lastFlashMode'] as String? ?? 'auto',
+      lastTimerSec: (json['lastTimerSec'] as num?)?.toInt() ?? 0,
+      lastEvBias: (json['lastEvBias'] as num?)?.toDouble() ?? 0.0,
+      lastZoomRatio: (json['lastZoomRatio'] as num?)?.toDouble() ?? 1.0,
+      lastCameraMode: json['lastCameraMode'] as String? ?? 'photo',
+      lastFrontCamera: json['lastFrontCamera'] as bool? ?? false,
     );
   }
 }

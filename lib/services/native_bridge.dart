@@ -173,6 +173,13 @@ class DuvansiNativeBridge {
     } catch (_) {}
   }
 
+  static Future<void> setFacing(bool front) async {
+    if (kIsWeb) return;
+    try {
+      await _cameraChannel.invokeMethod<void>('setFacing', {'front': front});
+    } catch (_) {}
+  }
+
   static Future<void> focusAt(double nx, double ny, {bool lock = false}) async {
     if (kIsWeb) return;
     try {

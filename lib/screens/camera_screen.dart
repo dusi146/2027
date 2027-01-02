@@ -25,11 +25,13 @@ class CameraOverlay extends StatefulWidget {
     required this.repository,
     required this.progress,
     required this.onClose,
+    this.targetDayKey,
   });
 
   final JournalRepository repository;
   final Animation<double> progress;
   final VoidCallback onClose;
+  final String? targetDayKey;
 
   @override
   State<CameraOverlay> createState() => _CameraOverlayState();
@@ -39,7 +41,7 @@ class _CameraOverlayState extends State<CameraOverlay>
     with TickerProviderStateMixin {
   String _mode = 'photo'; // 'photo' | 'video'
   int _filterIdx = 0;
-  String _filterCategory = 'all'; // 'all' | 'fuji' | 'film' | 'mood'
+  String _filterCategory = 'all';
   String _aspectRatio = '4:3';
   String _flashMode = 'auto';
   int _timerSec = 0;
@@ -49,6 +51,7 @@ class _CameraOverlayState extends State<CameraOverlay>
   bool _grid = true;
   bool _qualityHigh = true;
   bool _livePhoto = false;
+  bool _isFrontCamera = false;
   bool _afLocked = false;
   Offset? _focusPoint;
   bool _showFlash = false;
@@ -80,6 +83,11 @@ class _CameraOverlayState extends State<CameraOverlay>
     duration: const Duration(milliseconds: 900),
   );
 
+  bool get _isMakeup =>
+      widget.targetDayKey != null &&
+      widget.targetDayKey!.isNotEmpty &&
+      widget.targetDayKey != widget.repository.todayKey;
+
   DeviceProfile get _device => widget.repository.deviceProfile;
   CameraFilterPreset get _activeFilter =>
       CameraFilterPreset.all[_filterIdx.clamp(0, CameraFilterPreset.all.length - 1)];
@@ -106,15 +114,51 @@ class _CameraOverlayState extends State<CameraOverlay>
         .toList();
   }
 
+  void _savePrefs() {
+    widget.repository.updateCameraPreferences(
+      (s) => s.copyWith(
+        gridEnabled: _grid,
+        defaultQualityHigh: _qualityHigh,
+        livePhotoEnabled: _livePhoto,
+        lastFilterId: _activeFilter.id,
+        lastFilterCategory: _filterCategory,
+        lastAspectRatio: _aspectRatio,
+        lastFlashMode: _flashMode,
+        lastTimerSec: _timerSec,
+        lastEvBias: _evBias,
+        lastZoomRatio: _zoomRatio,
+        lastCameraMode: _mode,
+        lastFrontCamera: _isFrontCamera,
+      ),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
-    _grid = widget.repository.settings.gridEnabled;
-    _qualityHigh = widget.repository.settings.defaultQualityHigh;
-    _livePhoto = widget.repository.settings.livePhotoEnabled;
-    _zoomRatio = 1.0;
+    final s = widget.repository.settings;
+    _grid = s.gridEnabled;
+    _qualityHigh = s.defaultQualityHigh;
+    _livePhoto = s.livePhotoEnabled;
+    _aspectRatio = (s.lastAspectRatio == '1:1' || s.lastAspectRatio == '16:9')
+        ? s.lastAspectRatio
+        : '4:3';
+    _flashMode = (s.lastFlashMode == 'on' || s.lastFlashMode == 'off')
+        ? s.lastFlashMode
+        : 'auto';
+    _timerSec = (s.lastTimerSec == 3 || s.lastTimerSec == 10) ? s.lastTimerSec : 0;
+    _evBias = s.lastEvBias.clamp(-2.0, 2.0);
+    _zoomRatio = s.lastZoomRatio.clamp(_minZoom, 10.0);
+    _mode = s.lastCameraMode == 'video' ? 'video' : 'photo';
+    _isFrontCamera = s.lastFrontCamera;
+    _filterCategory = s.lastFilterCategory;
+    final foundFilter = CameraFilterPreset.all.indexWhere((f) => f.id == s.lastFilterId);
+    _filterIdx = foundFilter >= 0 ? foundFilter : 0;
+
     DuvansiNativeBridge.setCameraConfig(_aspectRatio, _qualityHigh);
+    DuvansiNativeBridge.setFacing(_isFrontCamera);
     DuvansiNativeBridge.setZoom(_zoomRatio);
+    DuvansiNativeBridge.setEv(_evBias);
     DuvansiNativeBridge.setFlash(_flashMode);
     DuvansiNativeBridge.setFilter(_activeFilter.id);
     DuvansiNativeBridge.setLivePhoto(_livePhoto);
@@ -148,6 +192,7 @@ class _CameraOverlayState extends State<CameraOverlay>
     };
     setState(() => _flashMode = next);
     DuvansiNativeBridge.setFlash(next);
+    _savePrefs();
   }
 
   void _cycleTimer() {
@@ -159,6 +204,7 @@ class _CameraOverlayState extends State<CameraOverlay>
         _ => 0,
       };
     });
+    _savePrefs();
   }
 
   void _cycleAspect() {
@@ -170,6 +216,7 @@ class _CameraOverlayState extends State<CameraOverlay>
     };
     setState(() => _aspectRatio = next);
     DuvansiNativeBridge.setCameraConfig(next, _qualityHigh);
+    _savePrefs();
   }
 
   void _toggleQuality() {
@@ -177,6 +224,7 @@ class _CameraOverlayState extends State<CameraOverlay>
     final next = !_qualityHigh;
     setState(() => _qualityHigh = next);
     DuvansiNativeBridge.setCameraConfig(_aspectRatio, next);
+    _savePrefs();
   }
 
   void _toggleLivePhoto() {
@@ -184,12 +232,10 @@ class _CameraOverlayState extends State<CameraOverlay>
     final next = !_livePhoto;
     setState(() => _livePhoto = next);
     DuvansiNativeBridge.setLivePhoto(next);
-    widget.repository.updateSettings(
-      widget.repository.settings.copyWith(livePhotoEnabled: next),
-    );
+    _savePrefs();
   }
 
-  void _selectZoom(double z) {
+  void _selectZoom(double z, {bool persist = true}) {
     HapticFeedback.selectionClick();
     final clamped = z.clamp(_minZoom, 10.0);
     setState(() {
@@ -197,6 +243,7 @@ class _CameraOverlayState extends State<CameraOverlay>
       _showZoomPill = true;
     });
     DuvansiNativeBridge.setZoom(clamped);
+    if (persist) _savePrefs();
     _zoomPillTimer?.cancel();
     _zoomPillTimer = Timer(const Duration(milliseconds: 1300), () {
       if (mounted) setState(() => _showZoomPill = false);
@@ -209,6 +256,7 @@ class _CameraOverlayState extends State<CameraOverlay>
     if (idx < 0) return;
     setState(() => _filterIdx = idx);
     DuvansiNativeBridge.setFilter(preset.id);
+    _savePrefs();
   }
 
   void _switchMode(String nextMode) {
@@ -219,6 +267,7 @@ class _CameraOverlayState extends State<CameraOverlay>
       _drawer = _CameraDrawer.none;
     });
     DuvansiNativeBridge.setCameraMode(nextMode);
+    _savePrefs();
   }
 
   void _onFocusTap(Offset localPos, Size boxSize, {bool lock = false}) {
@@ -284,7 +333,7 @@ class _CameraOverlayState extends State<CameraOverlay>
   Future<void> _startVideoRecording() async {
     HapticFeedback.mediumImpact();
     final now = DateTime.now();
-    final dayKey = formatDayKey(now);
+    final dayKey = widget.targetDayKey ?? formatDayKey(now);
     final videoId = 'vid_${now.millisecondsSinceEpoch}_${math.Random().nextInt(999)}';
     final ok = await DuvansiNativeBridge.startVideoRecording(
       videoId: videoId,
@@ -319,7 +368,7 @@ class _CameraOverlayState extends State<CameraOverlay>
     _recordTimer?.cancel();
     _recPulseCtrl.stop();
     final vidId = _activeVideoId ?? 'vid_${DateTime.now().millisecondsSinceEpoch}';
-    final dayKey = _activeVideoDayKey ?? formatDayKey(DateTime.now());
+    final dayKey = _activeVideoDayKey ?? widget.targetDayKey ?? formatDayKey(DateTime.now());
     setState(() {
       _recording = false;
       _capturing = true;
@@ -349,7 +398,7 @@ class _CameraOverlayState extends State<CameraOverlay>
         qualityHigh: _qualityHigh,
         evBias: _evBias,
         filterId: _activeFilter.id,
-        setAsCover: !widget.repository.hasCapturedToday,
+        setAsCover: widget.repository.photosForDay(dayKey).isEmpty,
       );
       if (item != null && mounted) {
         _openQuickNoteSheet(item);
@@ -370,6 +419,7 @@ class _CameraOverlayState extends State<CameraOverlay>
     await Future.delayed(const Duration(milliseconds: 85));
     if (mounted) setState(() => _showFlash = false);
 
+    final dk = widget.targetDayKey ?? widget.repository.todayKey;
     final photo = await widget.repository.captureTodayPhoto(
       lens: _closestLens,
       aspectRatio: _aspectRatio,
@@ -379,8 +429,9 @@ class _CameraOverlayState extends State<CameraOverlay>
       note: '',
       mood: MoodType.happy,
       tags: const [],
-      setAsCover: !widget.repository.hasCapturedToday,
+      setAsCover: widget.repository.photosForDay(dk).isEmpty,
       livePhoto: _livePhoto,
+      targetDayKey: widget.targetDayKey,
     );
 
     if (!mounted) return;
@@ -398,7 +449,10 @@ class _CameraOverlayState extends State<CameraOverlay>
     final noteCtrl = TextEditingController();
     final tagCtrl = TextEditingController();
     var mood = photo.mood;
-    var setAsCover = widget.repository.todayPhotoCount <= 1;
+    final dayPhotosCount = widget.repository.photosForDay(photo.dayKey).length;
+    var setAsCover = dayPhotosCount <= 1;
+    final dt = parseDayKey(photo.dayKey);
+    final dayLabel = '${dt.day}/${dt.month}';
 
     showModalBottomSheet<void>(
       context: context,
@@ -444,11 +498,13 @@ class _CameraOverlayState extends State<CameraOverlay>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              photo.isVideo
-                                  ? 'Đã lưu video hôm nay'
-                                  : (photo.isLivePhoto
-                                      ? 'Đã lưu ảnh Live hôm nay'
-                                      : 'Đã lưu ảnh hôm nay'),
+                              photo.isMakeup
+                                  ? 'Đã chụp bù ngày $dayLabel'
+                                  : (photo.isVideo
+                                      ? 'Đã lưu video hôm nay'
+                                      : (photo.isLivePhoto
+                                          ? 'Đã lưu ảnh Live hôm nay'
+                                          : 'Đã lưu ảnh hôm nay')),
                               style: Theme.of(ctx).textTheme.titleMedium,
                             ),
                             if (photo.filterId != 'original') ...[
@@ -484,6 +540,41 @@ class _CameraOverlayState extends State<CameraOverlay>
                               ),
                             ],
                           ],
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      BouncyPress(
+                        onTap: () async {
+                          HapticFeedback.mediumImpact();
+                          final deletedId = photo.photoId;
+                          await widget.repository.softDeletePhoto(deletedId);
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                photo.isVideo ? 'Đã xóa video vừa quay' : 'Đã xóa ảnh vừa chụp',
+                              ),
+                              action: SnackBarAction(
+                                label: 'Hoàn tác',
+                                textColor: DuvansiColors.litCyan,
+                                onPressed: () => widget.repository.restorePhoto(deletedId),
+                              ),
+                            ),
+                          );
+                        },
+                        child: Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: DuvansiColors.coral.withValues(alpha: 0.14),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.delete_outline_rounded,
+                            color: DuvansiColors.coral,
+                            size: 20,
+                          ),
                         ),
                       ),
                     ],
@@ -526,7 +617,7 @@ class _CameraOverlayState extends State<CameraOverlay>
                     controller: tagCtrl,
                     decoration: const InputDecoration(hintText: 'Tag: cafe, walk, sunset'),
                   ),
-                  if (widget.repository.todayPhotoCount > 1) ...[
+                  if (dayPhotosCount > 1) ...[
                     const SizedBox(height: 8),
                     Row(
                       children: [
@@ -550,7 +641,7 @@ class _CameraOverlayState extends State<CameraOverlay>
                         onTap: () => Navigator.pop(ctx),
                         child: Container(
                           height: 50,
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
                           decoration: BoxDecoration(
                             color: isDark
                                 ? DuvansiColors.cardMutedDark
@@ -745,6 +836,7 @@ class _CameraOverlayState extends State<CameraOverlay>
                                 onTap: () {
                                   HapticFeedback.selectionClick();
                                   setState(() => _grid = !_grid);
+                                  _savePrefs();
                                 },
                               ),
                               const Spacer(),
@@ -827,6 +919,7 @@ class _CameraOverlayState extends State<CameraOverlay>
                               }
                             },
                             onScaleEnd: (_) {
+                              _savePrefs();
                               _zoomPillTimer?.cancel();
                               _zoomPillTimer = Timer(const Duration(milliseconds: 1100), () {
                                 if (mounted) setState(() => _showZoomPill = false);
@@ -937,6 +1030,36 @@ class _CameraOverlayState extends State<CameraOverlay>
                                                   ),
                                                 )
                                               : null,
+                                        ),
+                                      ),
+                                    ),
+
+                                  // Subtle Chụp bù badge when capturing for a missed past date
+                                  if (_isMakeup)
+                                    Positioned(
+                                      left: 12,
+                                      top: 12,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFFCF5C).withValues(alpha: 0.90),
+                                          borderRadius: BorderRadius.circular(999),
+                                        ),
+                                        child: Builder(
+                                          builder: (_) {
+                                            final md = parseDayKey(widget.targetDayKey!);
+                                            return Text(
+                                              'Chụp bù · ${md.day}/${md.month}',
+                                              style: const TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: Colors.black,
+                                              ),
+                                            );
+                                          },
                                         ),
                                       ),
                                     ),
@@ -1131,6 +1254,7 @@ class _CameraOverlayState extends State<CameraOverlay>
                                     setState(() => _evBias = v);
                                     DuvansiNativeBridge.setEv(v);
                                   },
+                                  onChangeEnd: (_) => _savePrefs(),
                                 ),
                               ),
                             ),
@@ -1375,8 +1499,12 @@ class _CameraOverlayState extends State<CameraOverlay>
                     BouncyPress(
                       onTap: () {
                         HapticFeedback.selectionClick();
-                        setState(() => _flipTurns += 0.5);
+                        setState(() {
+                          _flipTurns += 0.5;
+                          _isFrontCamera = !_isFrontCamera;
+                        });
                         DuvansiNativeBridge.switchFacing();
+                        _savePrefs();
                       },
                       child: Container(
                         width: 48,
@@ -1478,6 +1606,7 @@ class _CameraOverlayState extends State<CameraOverlay>
                       onTap: () {
                         HapticFeedback.selectionClick();
                         setState(() => _grid = !_grid);
+                        _savePrefs();
                       },
                     ),
                     _DrawerTile(
@@ -1530,6 +1659,7 @@ class _CameraOverlayState extends State<CameraOverlay>
                         HapticFeedback.selectionClick();
                         setState(() => _evBias = 0.0);
                         DuvansiNativeBridge.setEv(0.0);
+                        _savePrefs();
                       },
                     ),
                     _DrawerTile(
@@ -1596,8 +1726,12 @@ class _CameraOverlayState extends State<CameraOverlay>
     final cats = const [
       ('all', 'Tất cả'),
       ('fuji', 'Fujifilm'),
-      ('film', 'Cổ điển'),
-      ('mood', 'Tâm trạng'),
+      ('leica', 'Leica'),
+      ('ricoh', 'Ricoh GR'),
+      ('sony', 'Sony'),
+      ('kodak', 'Kodak'),
+      ('nikon', 'Nikon/Cine'),
+      ('mood', 'Mood'),
     ];
     final items = _visibleFilters;
 
@@ -1626,6 +1760,7 @@ class _CameraOverlayState extends State<CameraOverlay>
                           onTap: () {
                             HapticFeedback.selectionClick();
                             setState(() => _filterCategory = c.$1);
+                            _savePrefs();
                           },
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 220),
