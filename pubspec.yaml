@@ -1,7 +1,7 @@
 name: duvansi
 description: "Rì Cáp — Nhật ký ảnh mỗi ngày riêng tư."
 publish_to: 'none'
-version: 1.4.0+7
+version: 1.4.1+8
 
 environment:
   sdk: ^3.14.0

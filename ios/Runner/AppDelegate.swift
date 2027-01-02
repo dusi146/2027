@@ -45,14 +45,38 @@ import UserNotifications
     // 1. Device Capability Detection (silent under-the-hood optimization)
     let deviceChannel = FlutterMethodChannel(name: "com.duvansi.app/device", binaryMessenger: messenger)
     deviceChannel.setMethodCallHandler { call, result in
-      if call.method == "getDeviceInfo" {
+      switch call.method {
+      case "getDeviceInfo":
         result([
           "brand": "Apple",
           "model": Self.hardwareIdentifier(),
           "platform": "ios",
           "osVersion": UIDevice.current.systemVersion,
         ])
-      } else {
+      case "getGoogleSignInConfig":
+        let clientId = (Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String)?
+          .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var reversed = ""
+        if clientId.hasSuffix(".apps.googleusercontent.com") {
+          let prefix = clientId.replacingOccurrences(of: ".apps.googleusercontent.com", with: "")
+          reversed = "com.googleusercontent.apps.\(prefix)"
+        }
+        var hasScheme = false
+        if !reversed.isEmpty,
+           let urlTypes = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] {
+          for entry in urlTypes {
+            if let schemes = entry["CFBundleURLSchemes"] as? [String],
+               schemes.contains(where: { $0.caseInsensitiveCompare(reversed) == .orderedSame }) {
+              hasScheme = true
+              break
+            }
+          }
+        }
+        result([
+          "clientId": clientId,
+          "hasUrlScheme": hasScheme,
+        ])
+      default:
         result(FlutterMethodNotImplemented)
       }
     }

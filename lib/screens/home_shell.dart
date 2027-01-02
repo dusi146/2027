@@ -191,23 +191,23 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
         return Scaffold(
           body: Stack(
             children: [
-              // Subtle morphing ambient aurora behind the whole app shifting per tab!
+              // Dynamic multi-layer ambient aurora morphing smoothly with active tab
               Positioned.fill(
                 child: IgnorePointer(
                   child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 680),
+                    duration: const Duration(milliseconds: 620),
                     curve: DuvansiMotion.springOut,
                     decoration: BoxDecoration(
                       gradient: RadialGradient(
                         center: switch (_tab) {
-                          1 => const Alignment(-0.75, -0.82),
-                          2 => const Alignment(0.75, -0.78),
+                          1 => const Alignment(-0.78, -0.82),
+                          2 => const Alignment(0.78, -0.78),
                           3 => const Alignment(0.55, 0.72),
                           _ => const Alignment(0.0, -0.88),
                         },
-                        radius: 1.15,
+                        radius: 1.2,
                         colors: [
-                          tabGlow.withValues(alpha: isDark ? 0.14 : 0.08),
+                          tabGlow.withValues(alpha: isDark ? 0.16 : 0.09),
                           Colors.transparent,
                         ],
                       ),
@@ -216,48 +216,79 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
                 ),
               ),
 
-              // 3D Depth-Parallax Fluid Tab Stage + split-curtain reaction on camera open
+              // Silky Depth-Deck Tab Stage (crisp text, zero rotateY blur, soft rounded cards mid-flight)
               AnimatedBuilder(
                 animation: Listenable.merge([_tabCtrl, _cameraCtrl]),
                 builder: (context, _) {
                   final camP = DuvansiMotion.reveal.transform(_cameraCtrl.value);
-                  final t = Curves.easeOutQuint.transform(_tabCtrl.value);
+                  final rawT = _tabCtrl.value;
+                  final t = Curves.easeOutQuart.transform(rawT);
+                  final outT = Curves.easeInOutCubic.transform(rawT);
                   final w = size.width;
-                  final transitioning = _prevTab != _tab && _tabCtrl.value < 0.999;
+                  final transitioning = _prevTab != _tab && rawT < 0.999;
+
+                  Widget wrapCardRadius(double radius, Widget child) {
+                    if (radius < 0.5) return child;
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(radius),
+                      child: child,
+                    );
+                  }
+
+                  final outRadius = 28.0 * outT;
+                  final inRadius = 28.0 * (1.0 - t);
 
                   return Transform.scale(
                     scale: 1.0 - camP * 0.06,
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        // Outgoing tab smoothly receding into depth with subtle 3D tilt
+                        // Outgoing tab gently recedes back into depth with rounded edges & soft dim
                         if (transitioning)
                           IgnorePointer(
                             child: Opacity(
-                              opacity: (1.0 - t * 1.18).clamp(0.0, 1.0),
-                              child: Transform(
-                                alignment: Alignment.center,
-                                transform: Matrix4.identity()
-                                  ..setEntry(3, 2, 0.0009)
-                                  ..translateByDouble(-_dir * t * w * 0.24, 0.0, 0.0, 1.0)
-                                  ..scaleByDouble(1.0 - t * 0.08, 1.0 - t * 0.08, 1.0, 1.0)
-                                  ..rotateY(_dir * t * 0.12),
-                                child: _buildTabPage(_prevTab, vibe),
+                              opacity: (1.0 - outT * 0.95).clamp(0.0, 1.0),
+                              child: Transform.translate(
+                                offset: Offset(-_dir * outT * w * 0.20, -outT * 10),
+                                child: Transform.scale(
+                                  scale: 1.0 - outT * 0.07,
+                                  child: wrapCardRadius(
+                                    outRadius,
+                                    Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        _buildTabPage(_prevTab, vibe),
+                                        IgnorePointer(
+                                          child: ColoredBox(
+                                            color: (isDark ? Colors.black : const Color(0xFF0E1338))
+                                                .withValues(alpha: outT * (isDark ? 0.28 : 0.06)),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
 
-                        // Incoming tab gliding in from side with spring depth & un-tilt
+                        // Incoming tab glides in with soft spring lift, scale bloom & un-rounding
                         Opacity(
-                          opacity: transitioning ? (0.25 + t * 0.75).clamp(0.0, 1.0) : 1.0,
-                          child: Transform(
-                            alignment: Alignment.center,
-                            transform: Matrix4.identity()
-                              ..setEntry(3, 2, 0.0009)
-                              ..translateByDouble(_dir * (1.0 - t) * w * 0.28, 0.0, 0.0, 1.0)
-                              ..scaleByDouble(0.93 + t * 0.07, 0.93 + t * 0.07, 1.0, 1.0)
-                              ..rotateY(-_dir * (1.0 - t) * 0.14),
-                            child: _buildTabPage(_tab, vibe),
+                          opacity: transitioning
+                              ? (0.18 + Curves.easeOutCubic.transform(rawT) * 0.82).clamp(0.0, 1.0)
+                              : 1.0,
+                          child: Transform.translate(
+                            offset: Offset(
+                              _dir * (1.0 - t) * w * 0.30,
+                              (1.0 - t) * 14,
+                            ),
+                            child: Transform.scale(
+                              scale: 0.945 + t * 0.055,
+                              child: wrapCardRadius(
+                                inRadius,
+                                _buildTabPage(_tab, vibe),
+                              ),
+                            ),
                           ),
                         ),
                       ],
@@ -266,7 +297,7 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
                 },
               ),
 
-              // Floating super-rounded Liquid Pill bottom navigation bar
+              // Floating super-rounded Liquid Pill bottom navigation bar (zero edge clipping!)
               AnimatedBuilder(
                 animation: _cameraCtrl,
                 builder: (context, child) {
@@ -303,9 +334,11 @@ class _HomeShellState extends State<HomeShell> with TickerProviderStateMixin {
   }
 }
 
-/// Liquid gliding bottom navigation pill where the active highlight physically travels
-/// across slots with spring overshoot & subtle haptic bounce.
-class _FloatingLiquidNav extends StatelessWidget {
+/// Zero-clip elastic liquid droplet bottom navigation pill.
+/// - Stretching leading/trailing capsule edges mimic smooth mercury motion.
+/// - Strictly clamped inside safe capsule padding so outer tabs (`Hôm nay`, `Tôi`) NEVER clip.
+/// - Gently dips opacity while crossing behind the center Camera button (`slot 1 ↔ slot 3`).
+class _FloatingLiquidNav extends StatefulWidget {
   const _FloatingLiquidNav({
     required this.tab,
     required this.vibe,
@@ -322,127 +355,287 @@ class _FloatingLiquidNav extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final VoidCallback onOpenCamera;
 
-  int get _slotIndex => tab < 2 ? tab : tab + 1;
+  @override
+  State<_FloatingLiquidNav> createState() => _FloatingLiquidNavState();
+}
+
+class _FloatingLiquidNavState extends State<_FloatingLiquidNav>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 460),
+    value: 1.0,
+  );
+
+  int _fromSlot = 0;
+  int _toSlot = 0;
+
+  int _slotForTab(int t) => t < 2 ? t : t + 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _fromSlot = _slotForTab(widget.tab);
+    _toSlot = _fromSlot;
+  }
+
+  @override
+  void didUpdateWidget(covariant _FloatingLiquidNav oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextSlot = _slotForTab(widget.tab);
+    if (nextSlot != _toSlot) {
+      // Sample current mid-flight slot smoothly if user taps tabs rapidly
+      final cur = _fromSlot + (_toSlot - _fromSlot) * _ctrl.value;
+      _fromSlot = cur.round().clamp(0, 4);
+      _toSlot = nextSlot;
+      _ctrl
+        ..reset()
+        ..forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return Container(
       height: 70,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
-        color: (isDark ? DuvansiColors.cardDark : DuvansiColors.cardLight)
+        color: (widget.isDark ? DuvansiColors.cardDark : DuvansiColors.cardLight)
             .withValues(alpha: 0.96),
         borderRadius: BorderRadius.circular(DuvansiRadii.pill),
         border: Border.all(
-          color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.06),
+          color: (widget.isDark ? Colors.white : Colors.black).withValues(alpha: 0.07),
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.11),
+            color: Colors.black.withValues(alpha: widget.isDark ? 0.45 : 0.12),
             blurRadius: 30,
             offset: const Offset(0, 12),
           ),
         ],
       ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final slotW = constraints.maxWidth / 5;
-          return Stack(
-            children: [
-              // Gliding liquid highlight pill
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 420),
-                curve: Curves.easeOutBack,
-                left: _slotIndex * slotW + 3,
-                top: 4,
-                bottom: 4,
-                width: slotW - 6,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: vibe.primary.withValues(alpha: isDark ? 0.24 : 0.13),
-                    borderRadius: BorderRadius.circular(DuvansiRadii.pill),
-                  ),
-                ),
-              ),
-              Row(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(DuvansiRadii.pill),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return Stack(
                 children: [
-                  Expanded(
-                    child: _NavIconSlot(
-                      icon: Icons.home_rounded,
-                      label: 'Hôm nay',
-                      active: tab == 0,
-                      vibe: vibe,
-                      onTap: () => onSelect(0),
-                    ),
-                  ),
-                  Expanded(
-                    child: _NavIconSlot(
-                      icon: Icons.calendar_month_rounded,
-                      label: 'Lịch',
-                      active: tab == 1,
-                      vibe: vibe,
-                      onTap: () => onSelect(1),
-                    ),
-                  ),
-                  Expanded(
-                    child: Center(
-                      child: BouncyPress(
-                        scaleDown: 0.86,
-                        onTap: onOpenCamera,
-                        child: Container(
-                          width: 52,
-                          height: 52,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [vibe.primary, vibe.secondary],
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: vibe.primary.withValues(alpha: 0.45),
-                                blurRadius: 18,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
-                          ),
-                          child: const Icon(
-                            Icons.camera_alt_rounded,
-                            color: Colors.white,
-                            size: 23,
+                  // Custom-painted elastic droplet strictly clamped inside inner capsule bounds
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: AnimatedBuilder(
+                        animation: _ctrl,
+                        builder: (_, _) => CustomPaint(
+                          painter: _LiquidNavPillPainter(
+                            progress: _ctrl.value,
+                            fromSlot: _fromSlot,
+                            toSlot: _toSlot,
+                            primary: widget.vibe.primary,
+                            secondary: widget.vibe.secondary,
+                            isDark: widget.isDark,
                           ),
                         ),
                       ),
                     ),
                   ),
-                  Expanded(
-                    child: _NavIconSlot(
-                      icon: Icons.auto_awesome_rounded,
-                      label: 'Recap',
-                      active: tab == 2,
-                      vibe: vibe,
-                      onTap: () => onSelect(2),
-                    ),
-                  ),
-                  Expanded(
-                    child: _NavIconSlot(
-                      icon: Icons.person_rounded,
-                      label: 'Tôi',
-                      active: tab == 3,
-                      vibe: vibe,
-                      badge: hasBadge,
-                      onTap: () => onSelect(3),
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _NavIconSlot(
+                          icon: Icons.home_rounded,
+                          label: 'Hôm nay',
+                          active: widget.tab == 0,
+                          vibe: widget.vibe,
+                          onTap: () => widget.onSelect(0),
+                        ),
+                      ),
+                      Expanded(
+                        child: _NavIconSlot(
+                          icon: Icons.calendar_month_rounded,
+                          label: 'Lịch',
+                          active: widget.tab == 1,
+                          vibe: widget.vibe,
+                          onTap: () => widget.onSelect(1),
+                        ),
+                      ),
+                      Expanded(
+                        child: Center(
+                          child: BouncyPress(
+                            scaleDown: 0.86,
+                            onTap: widget.onOpenCamera,
+                            child: Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [widget.vibe.primary, widget.vibe.secondary],
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: widget.vibe.primary.withValues(alpha: 0.45),
+                                    blurRadius: 18,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
+                              ),
+                              child: const Icon(
+                                Icons.camera_alt_rounded,
+                                color: Colors.white,
+                                size: 23,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: _NavIconSlot(
+                          icon: Icons.auto_awesome_rounded,
+                          label: 'Recap',
+                          active: widget.tab == 2,
+                          vibe: widget.vibe,
+                          onTap: () => widget.onSelect(2),
+                        ),
+                      ),
+                      Expanded(
+                        child: _NavIconSlot(
+                          icon: Icons.person_rounded,
+                          label: 'Tôi',
+                          active: widget.tab == 3,
+                          vibe: widget.vibe,
+                          badge: widget.hasBadge,
+                          onTap: () => widget.onSelect(3),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
-              ),
-            ],
-          );
-        },
+              );
+            },
+          ),
+        ),
       ),
     );
   }
+}
+
+class _LiquidNavPillPainter extends CustomPainter {
+  _LiquidNavPillPainter({
+    required this.progress,
+    required this.fromSlot,
+    required this.toSlot,
+    required this.primary,
+    required this.secondary,
+    required this.isDark,
+  });
+
+  final double progress;
+  final int fromSlot;
+  final int toSlot;
+  final Color primary;
+  final Color secondary;
+  final bool isDark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final slotW = size.width / 5.0;
+    const insetX = 2.0;
+    const insetY = 2.0;
+    final h = size.height - insetY * 2;
+    final maxStretch = slotW * 0.55;
+
+    final movingRight = toSlot >= fromSlot;
+    // Fast leading edge, soft trailing edge => silky liquid stretch without EVER clipping bounds!
+    final leadT = Curves.easeOutCubic.transform(progress.clamp(0.0, 1.0));
+    final trailT = Curves.easeInOutCubic.transform(
+      ((progress - 0.14) / 0.86).clamp(0.0, 1.0),
+    );
+
+    final startLeft = fromSlot * slotW + insetX;
+    final endLeft = toSlot * slotW + insetX;
+    final pillW = slotW - insetX * 2;
+
+    double left;
+    double right;
+    if (movingRight) {
+      right = startLeft + pillW + (endLeft - startLeft) * leadT;
+      left = startLeft + (endLeft - startLeft) * trailT;
+    } else {
+      left = startLeft + (endLeft - startLeft) * leadT;
+      right = startLeft + pillW + (endLeft - startLeft) * trailT;
+    }
+
+    // Clamp stretch width so long jumps (e.g. Hôm nay <-> Tôi) stay graceful & sleek
+    if (right - left > pillW + maxStretch) {
+      final center = (left + right) * 0.5;
+      left = center - (pillW + maxStretch) * 0.5;
+      right = center + (pillW + maxStretch) * 0.5;
+    }
+
+    // Strictly clamp inside safe inner padding — ZERO edge cutoff at Hôm nay or Tôi!
+    left = left.clamp(insetX, size.width - insetX - 18.0);
+    right = right.clamp(left + 18.0, size.width - insetX);
+
+    // Subtle breath fade if traveling across the middle camera orb (slot 2)
+    final crossesCenter = (fromSlot < 2 && toSlot > 2) || (fromSlot > 2 && toSlot < 2);
+    final midArc = crossesCenter ? (1.0 - (progress - 0.5).abs() * 2.0).clamp(0.0, 1.0) : 0.0;
+    final opacityMult = 1.0 - midArc * 0.36;
+
+    final rr = RRect.fromRectAndRadius(
+      Rect.fromLTRB(left, insetY, right, insetY + h),
+      Radius.circular(h * 0.5),
+    );
+
+    // Soft glowing droplet gradient fill
+    final fillPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          primary.withValues(alpha: (isDark ? 0.30 : 0.16) * opacityMult),
+          secondary.withValues(alpha: (isDark ? 0.22 : 0.10) * opacityMult),
+        ],
+      ).createShader(rr.outerRect);
+    canvas.drawRRect(rr, fillPaint);
+
+    // Crisp subtle glass rim highlight
+    final borderPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..color = (isDark ? Colors.white : primary)
+          .withValues(alpha: (isDark ? 0.16 : 0.22) * opacityMult);
+    canvas.drawRRect(rr, borderPaint);
+
+    // Tiny glowing indicator pill under active tab center
+    final dotW = 14.0 * (0.6 + 0.4 * progress);
+    final dotCenterX = (left + right) * 0.5;
+    final dotRR = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: Offset(dotCenterX, insetY + h - 4.5), width: dotW, height: 2.6),
+      const Radius.circular(99),
+    );
+    canvas.drawRRect(
+      dotRR,
+      Paint()..color = primary.withValues(alpha: 0.9 * opacityMult),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_LiquidNavPillPainter old) =>
+      old.progress != progress ||
+      old.fromSlot != fromSlot ||
+      old.toSlot != toSlot ||
+      old.primary != primary ||
+      old.secondary != secondary ||
+      old.isDark != isDark;
 }
 
 class _NavIconSlot extends StatelessWidget {
@@ -470,47 +663,55 @@ class _NavIconSlot extends StatelessWidget {
         : (isDark ? Colors.white54 : DuvansiColors.textMutedLight);
     return BouncyPress(
       onTap: onTap,
-      scaleDown: 0.9,
+      scaleDown: 0.88,
       child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AnimatedScale(
-              scale: active ? 1.12 : 1.0,
-              duration: const Duration(milliseconds: 280),
-              curve: Curves.easeOutBack,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Icon(icon, size: 22, color: color),
-                  if (badge)
-                    Positioned(
-                      right: -3,
-                      top: -2,
-                      child: Container(
-                        width: 7,
-                        height: 7,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: DuvansiColors.coral,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 2),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 280),
+                curve: Curves.easeOutBack,
+                transform: Matrix4.translationValues(0, active ? -1.5 : 0.0, 0),
+                child: AnimatedScale(
+                  scale: active ? 1.12 : 1.0,
+                  duration: const Duration(milliseconds: 280),
+                  curve: Curves.easeOutBack,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(icon, size: 21, color: color),
+                      if (badge)
+                        Positioned(
+                          right: -3,
+                          top: -2,
+                          child: Container(
+                            width: 7,
+                            height: 7,
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: DuvansiColors.coral,
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                ],
+                    ],
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 2),
-            AnimatedDefaultTextStyle(
-              duration: const Duration(milliseconds: 220),
-              style: TextStyle(
-                fontFamily: 'BeVietnamPro',
-                fontSize: 9.8,
-                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                color: color,
+              const SizedBox(height: 1.5),
+              AnimatedDefaultTextStyle(
+                duration: const Duration(milliseconds: 220),
+                style: TextStyle(
+                  fontFamily: 'BeVietnamPro',
+                  fontSize: 9.5,
+                  fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                  color: color,
+                ),
+                child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
-              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

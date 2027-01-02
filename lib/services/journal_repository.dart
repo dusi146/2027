@@ -509,7 +509,11 @@ class JournalRepository extends ChangeNotifier {
       notifyListeners();
       return true;
     } catch (e) {
-      _lastSyncError = 'Không đăng nhập được Google: $e';
+      if (e is StateError) {
+        _lastSyncError = e.message;
+      } else {
+        _lastSyncError = 'Không đăng nhập được Google: $e';
+      }
       notifyListeners();
       return false;
     }

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'file_bytes_stub.dart' if (dart.library.io) 'file_bytes_io.dart';
+import 'native_bridge.dart';
 
 class GoogleDriveService {
   GoogleDriveService._();
@@ -20,15 +21,38 @@ class GoogleDriveService {
       '300656989038-dck82cha6pmsppaap6a515vtcb1igns3.apps.googleusercontent.com';
 
   static bool _initialized = false;
+  static String? _iosConfigError;
   static GoogleSignInAccount? _account;
 
   static GoogleSignInAccount? get currentAccount => _account;
   static String? get currentEmail => _account?.email;
   static bool get isSignedIn => _account != null;
 
+  static Future<bool> _checkIosReady() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return true;
+    final cfg = await DuvansiNativeBridge.getIosGoogleSignInConfig();
+    if (cfg.clientId.isEmpty || !cfg.hasUrlScheme) {
+      _iosConfigError =
+          'Bản iOS chưa được gắn iOS OAuth Client ID (com.duvansi.duvansi) nên tạm khóa để tránh văng app. Tạo 1 client loại iOS trong Google Cloud "Ri Cap 2027" rồi gửi ID để mình gắn vào nhé.';
+      return false;
+    }
+    _iosConfigError = null;
+    return true;
+  }
+
   static Future<void> ensureInitialized() async {
     if (_initialized || kIsWeb) return;
-    await GoogleSignIn.instance.initialize(serverClientId: serverClientId);
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      final ready = await _checkIosReady();
+      if (!ready) return;
+      final cfg = await DuvansiNativeBridge.getIosGoogleSignInConfig();
+      await GoogleSignIn.instance.initialize(
+        clientId: cfg.clientId,
+        serverClientId: serverClientId,
+      );
+    } else {
+      await GoogleSignIn.instance.initialize(serverClientId: serverClientId);
+    }
     _initialized = true;
     try {
       final silent = GoogleSignIn.instance.attemptLightweightAuthentication();
@@ -42,6 +66,12 @@ class GoogleDriveService {
 
   static Future<GoogleSignInAccount?> signInInteractive() async {
     if (kIsWeb) return null;
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      final ready = await _checkIosReady();
+      if (!ready) {
+        throw StateError(_iosConfigError ?? 'Chưa cấu hình Google Sign-In cho iOS.');
+      }
+    }
     await ensureInitialized();
     final account = await GoogleSignIn.instance.authenticate(scopeHint: _scopes);
     // Ensure Drive file scope is granted upfront
@@ -55,8 +85,11 @@ class GoogleDriveService {
       _account = null;
       return;
     }
+    if (!_initialized) {
+      _account = null;
+      return;
+    }
     try {
-      await ensureInitialized();
       await GoogleSignIn.instance.signOut();
     } catch (_) {}
     _account = null;

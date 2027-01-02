@@ -35,6 +35,22 @@ class DuvansiNativeBridge {
     }
   }
 
+  /// Checks whether iOS `Info.plist` contains `GIDClientID` and its reversed URL scheme.
+  /// Prevents `GIDSignIn` from throwing an uncaught native crash when unconfigured.
+  static Future<({String clientId, bool hasUrlScheme})> getIosGoogleSignInConfig() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) {
+      return (clientId: '', hasUrlScheme: false);
+    }
+    try {
+      final res = await _deviceChannel.invokeMapMethod<String, dynamic>('getGoogleSignInConfig');
+      final id = (res?['clientId'] ?? '').toString().trim();
+      final scheme = res?['hasUrlScheme'] == true;
+      return (clientId: id, hasUrlScheme: scheme);
+    } catch (_) {
+      return (clientId: '', hasUrlScheme: false);
+    }
+  }
+
   // === Permissions ===
   static Future<Map<String, bool>> getPermissionStatus() async {
     if (kIsWeb) {
