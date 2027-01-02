@@ -1,3 +1,7 @@
-# Rì Cáp Android APK
+# Rì Cáp — Android APK Builds
 
-- **v1.3.1 (arm64, cài đè giữ nguyên 10 ảnh + Google Drive thật):** [RiCap-v1.3.1-arm64.apk](https://github.com/dusi146/2027/raw/apk/RiCap-v1.3.1-arm64.apk)
+- **Latest:** `RiCap-v1.4.0-arm64.apk` (`1.4.0+7`, in-place update compatible with all prior builds)
+  - Tải trực tiếp: https://github.com/dusi146/2027/raw/apk/RiCap-v1.4.0-arm64.apk
+  - Package: `com.duvansi.duvansi`
+  - SHA-1: `CC:C6:61:BA:62:49:2E:2C:28:BA:79:D1:02:6F:C5:35:92:AE:52:62`
+- Previous: `RiCap-v1.3.1-arm64.apk`
