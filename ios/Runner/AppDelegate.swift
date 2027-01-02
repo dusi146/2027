@@ -21,7 +21,7 @@ import UserNotifications
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     UNUserNotificationCenter.current().delegate = self
-    return super.application(application, didFinishLaunchingWithOptions launchOptions)
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
   // Show notification banners even when app is in foreground (useful for "Thử ngay")
@@ -986,6 +986,12 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
     guard dw > 1, dh > 1 else { return }
 
     autoreleasepool {
+      guard let drawable = mtk.currentDrawable,
+            let cmdBuffer = cmdQueue.makeCommandBuffer() else { return }
+      let tw = CGFloat(drawable.texture.width)
+      let th = CGFloat(drawable.texture.height)
+      guard tw > 1, th > 1 else { return }
+
       var ciImage = CIImage(cvPixelBuffer: pixelBuffer)
       ciImage = DuvansiFilters.apply(to: ciImage, filterId: activeFilterId)
 
@@ -993,21 +999,18 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
       guard extent.width > 0, extent.height > 0 else { return }
 
       // Aspect-fill crop to fit MTKView drawable cleanly
-      let scale = max(dw / extent.width, dh / extent.height)
+      let scale = max(tw / extent.width, th / extent.height)
       let scaled = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-      let offsetX = (scaled.extent.width - dw) * 0.5 + scaled.extent.origin.x
-      let offsetY = (scaled.extent.height - dh) * 0.5 + scaled.extent.origin.y
+      let offsetX = (scaled.extent.width - tw) * 0.5 + scaled.extent.origin.x
+      let offsetY = (scaled.extent.height - th) * 0.5 + scaled.extent.origin.y
       let cropped = scaled
-        .cropped(to: CGRect(x: offsetX, y: offsetY, width: dw, height: dh))
+        .cropped(to: CGRect(x: offsetX, y: offsetY, width: tw, height: th))
         .transformed(by: CGAffineTransform(translationX: -offsetX, y: -offsetY))
 
-      guard let drawable = mtk.currentDrawable,
-            let cmdBuffer = cmdQueue.makeCommandBuffer() else { return }
-
       let dest = CIRenderDestination(
-        width: Int(dw),
-        height: Int(dh),
-        pixelFormat: mtk.colorPixelFormat,
+        width: drawable.texture.width,
+        height: drawable.texture.height,
+        pixelFormat: .bgra8Unorm,
         commandBuffer: cmdBuffer,
         mtlTextureProvider: { drawable.texture }
       )
