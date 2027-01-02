@@ -716,6 +716,7 @@ class _MediaStageState extends State<_MediaStage> {
     return GestureDetector(
       onLongPressStart: p.isLivePhoto ? (_) => _setLivePlaying(true) : null,
       onLongPressEnd: p.isLivePhoto ? (_) => _setLivePlaying(false) : null,
+      onLongPressCancel: p.isLivePhoto ? () => _setLivePlaying(false) : null,
       child: AnimatedScale(
         scale: _playingLive ? 1.03 : 1.0,
         duration: const Duration(milliseconds: 220),

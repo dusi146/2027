@@ -64,6 +64,9 @@ class _CameraOverlayState extends State<CameraOverlay>
   double _zoomRatio = 1.0;
   double _pinchBaseZoom = 1.0;
   bool _showZoomPill = false;
+  double _evDragBase = 0.0;
+  double? _evDragStartY;
+  bool _showEvPill = false;
 
   _CameraDrawer _drawer = _CameraDrawer.none;
   int _controlPage = 0;
@@ -72,6 +75,7 @@ class _CameraOverlayState extends State<CameraOverlay>
   Timer? _countdownTimer;
   Timer? _recordTimer;
   Timer? _zoomPillTimer;
+  Timer? _evPillTimer;
   final PageController _controlPageCtrl = PageController();
 
   late final AnimationController _reticleCtrl = AnimationController(
@@ -112,6 +116,17 @@ class _CameraOverlayState extends State<CameraOverlay>
     return CameraFilterPreset.all
         .where((f) => f.category == _filterCategory || f.id == 'original')
         .toList();
+  }
+
+  void _syncNativeCameraState() {
+    DuvansiNativeBridge.setCameraConfig(_aspectRatio, _qualityHigh);
+    DuvansiNativeBridge.setFacing(_isFrontCamera);
+    DuvansiNativeBridge.setZoom(_zoomRatio);
+    DuvansiNativeBridge.setEv(_evBias);
+    DuvansiNativeBridge.setFlash(_flashMode);
+    DuvansiNativeBridge.setFilter(_activeFilter.id);
+    DuvansiNativeBridge.setLivePhoto(_livePhoto);
+    DuvansiNativeBridge.setCameraMode(_mode);
   }
 
   void _savePrefs() {
@@ -155,14 +170,7 @@ class _CameraOverlayState extends State<CameraOverlay>
     final foundFilter = CameraFilterPreset.all.indexWhere((f) => f.id == s.lastFilterId);
     _filterIdx = foundFilter >= 0 ? foundFilter : 0;
 
-    DuvansiNativeBridge.setCameraConfig(_aspectRatio, _qualityHigh);
-    DuvansiNativeBridge.setFacing(_isFrontCamera);
-    DuvansiNativeBridge.setZoom(_zoomRatio);
-    DuvansiNativeBridge.setEv(_evBias);
-    DuvansiNativeBridge.setFlash(_flashMode);
-    DuvansiNativeBridge.setFilter(_activeFilter.id);
-    DuvansiNativeBridge.setLivePhoto(_livePhoto);
-    DuvansiNativeBridge.setCameraMode(_mode);
+    _syncNativeCameraState();
   }
 
   @override
@@ -170,6 +178,7 @@ class _CameraOverlayState extends State<CameraOverlay>
     _countdownTimer?.cancel();
     _recordTimer?.cancel();
     _zoomPillTimer?.cancel();
+    _evPillTimer?.cancel();
     _controlPageCtrl.dispose();
     _reticleCtrl.dispose();
     _recPulseCtrl.dispose();
@@ -437,6 +446,15 @@ class _CameraOverlayState extends State<CameraOverlay>
     if (!mounted) return;
     setState(() => _capturing = false);
     if (photo != null) {
+      final warn = widget.repository.lastCaptureWarning;
+      if (warn != null && warn.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(warn),
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      }
       _openQuickNoteSheet(photo);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -829,7 +847,7 @@ class _CameraOverlayState extends State<CameraOverlay>
                                   activeColor: const Color(0xFFFFCF5C),
                                   onTap: _toggleLivePhoto,
                                 ),
-                              if (_mode == 'photo') const SizedBox(width: 10),
+                              if (_mode == 'photo') const SizedBox(width: 8),
                               _CircleTopBtn(
                                 icon: _grid ? Icons.grid_on_rounded : Icons.grid_off_rounded,
                                 active: _grid,
@@ -839,39 +857,106 @@ class _CameraOverlayState extends State<CameraOverlay>
                                   _savePrefs();
                                 },
                               ),
+                              const SizedBox(width: 8),
+                              BouncyPress(
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  setState(() => _showEvSlider = !_showEvSlider);
+                                },
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 220),
+                                  height: 38,
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: _evBias.abs() > 0.05 ? 10 : 0,
+                                  ),
+                                  constraints: const BoxConstraints(minWidth: 38),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(999),
+                                    color: (_showEvSlider || _evBias.abs() > 0.05)
+                                        ? const Color(0xFFFFCF5C).withValues(alpha: 0.22)
+                                        : Colors.white.withValues(alpha: 0.12),
+                                    border: (_showEvSlider || _evBias.abs() > 0.05)
+                                        ? Border.all(
+                                            color: const Color(0xFFFFCF5C).withValues(alpha: 0.65),
+                                            width: 1.0,
+                                          )
+                                        : null,
+                                  ),
+                                  child: Center(
+                                    child: _evBias.abs() > 0.05
+                                        ? Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(
+                                                Icons.exposure_rounded,
+                                                size: 14,
+                                                color: Color(0xFFFFCF5C),
+                                              ),
+                                              const SizedBox(width: 3),
+                                              Text(
+                                                '${_evBias > 0 ? "+" : ""}${_evBias.toStringAsFixed(1)}',
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: Color(0xFFFFCF5C),
+                                                ),
+                                              ),
+                                            ],
+                                          )
+                                        : Icon(
+                                            Icons.exposure_rounded,
+                                            size: 19,
+                                            color: _showEvSlider
+                                                ? const Color(0xFFFFCF5C)
+                                                : Colors.white,
+                                          ),
+                                  ),
+                                ),
+                              ),
                               const Spacer(),
                               if (_activeFilter.id != 'original')
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 8),
-                                  child: BouncyPress(
-                                    onTap: () => _toggleDrawer(_CameraDrawer.filters),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white.withValues(alpha: 0.14),
-                                        borderRadius: BorderRadius.circular(999),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Container(
-                                            width: 8,
-                                            height: 8,
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              gradient: LinearGradient(colors: _activeFilter.swatch),
+                                Flexible(
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(right: 8, left: 6),
+                                    child: BouncyPress(
+                                      onTap: () => _toggleDrawer(_CameraDrawer.filters),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 9,
+                                          vertical: 6,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white.withValues(alpha: 0.14),
+                                          borderRadius: BorderRadius.circular(999),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Container(
+                                              width: 8,
+                                              height: 8,
+                                              decoration: BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                gradient: LinearGradient(
+                                                  colors: _activeFilter.swatch,
+                                                ),
+                                              ),
                                             ),
-                                          ),
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            _activeFilter.label,
-                                            style: const TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                              color: Color(0xFFFFCF5C),
+                                            const SizedBox(width: 5),
+                                            Flexible(
+                                              child: Text(
+                                                _activeFilter.label,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Color(0xFFFFCF5C),
+                                                ),
+                                              ),
                                             ),
-                                          ),
-                                        ],
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -904,25 +989,50 @@ class _CameraOverlayState extends State<CameraOverlay>
                               constraints.biggest,
                               lock: true,
                             ),
-                            onScaleStart: (_) {
+                            onScaleStart: (details) {
                               _pinchBaseZoom = _zoomRatio;
+                              _evDragBase = _evBias;
+                              _evDragStartY = details.pointerCount == 1 && _focusPoint != null
+                                  ? details.localFocalPoint.dy
+                                  : null;
                             },
                             onScaleUpdate: (details) {
-                              if (details.pointerCount < 2) return;
-                              final next = (_pinchBaseZoom * details.scale).clamp(_minZoom, 10.0);
-                              if ((next - _zoomRatio).abs() > 0.03) {
-                                setState(() {
-                                  _zoomRatio = next;
-                                  _showZoomPill = true;
-                                });
-                                DuvansiNativeBridge.setZoom(next);
+                              if (details.pointerCount >= 2) {
+                                _evDragStartY = null;
+                                final next = (_pinchBaseZoom * details.scale).clamp(_minZoom, 10.0);
+                                if ((next - _zoomRatio).abs() > 0.03) {
+                                  setState(() {
+                                    _zoomRatio = next;
+                                    _showZoomPill = true;
+                                  });
+                                  DuvansiNativeBridge.setZoom(next);
+                                }
+                                return;
+                              }
+                              if (_evDragStartY != null) {
+                                final dy = _evDragStartY! - details.localFocalPoint.dy;
+                                if (dy.abs() > 6) {
+                                  final nextEv = (_evDragBase + dy / 95.0).clamp(-2.0, 2.0);
+                                  if ((nextEv - _evBias).abs() > 0.03) {
+                                    setState(() {
+                                      _evBias = nextEv;
+                                      _showEvPill = true;
+                                    });
+                                    DuvansiNativeBridge.setEv(nextEv);
+                                  }
+                                }
                               }
                             },
                             onScaleEnd: (_) {
+                              _evDragStartY = null;
                               _savePrefs();
                               _zoomPillTimer?.cancel();
                               _zoomPillTimer = Timer(const Duration(milliseconds: 1100), () {
                                 if (mounted) setState(() => _showZoomPill = false);
+                              });
+                              _evPillTimer?.cancel();
+                              _evPillTimer = Timer(const Duration(milliseconds: 1200), () {
+                                if (mounted) setState(() => _showEvPill = false);
                               });
                             },
                             child: ClipRRect(
@@ -933,15 +1043,17 @@ class _CameraOverlayState extends State<CameraOverlay>
                                   // iOS applies exact GPU Metal CIFilter natively inside UiKitView!
                                   // Android wraps TextureView (`COMPATIBLE`) with Flutter ColorFiltered.
                                   if (isIOS && _hasCamPerm)
-                                    const UiKitView(
+                                    UiKitView(
                                       viewType: 'com.duvansi.app/camera_view',
+                                      onPlatformViewCreated: (_) => _syncNativeCameraState(),
                                     )
                                   else
                                     ColorFiltered(
                                       colorFilter: ColorFilter.matrix(_activeFilter.matrix),
                                       child: isAndroid && _hasCamPerm
-                                          ? const AndroidView(
+                                          ? AndroidView(
                                               viewType: 'com.duvansi.app/camera_view',
+                                              onPlatformViewCreated: (_) => _syncNativeCameraState(),
                                             )
                                           : Container(
                                               decoration: const BoxDecoration(
@@ -997,11 +1109,11 @@ class _CameraOverlayState extends State<CameraOverlay>
                                   if (_grid)
                                     IgnorePointer(child: CustomPaint(painter: _GridPainter())),
 
-                                  // Golden focus reticle (like Image 1)
+                                  // Golden focus reticle + iOS-style sun EV indicator
                                   if (_focusPoint != null)
                                     Positioned(
-                                      left: _focusPoint!.dx - 30,
-                                      top: _focusPoint!.dy - 30,
+                                      left: (_focusPoint!.dx - 30).clamp(8.0, constraints.maxWidth - 94),
+                                      top: (_focusPoint!.dy - 30).clamp(8.0, constraints.maxHeight - 68),
                                       child: ScaleTransition(
                                         scale: Tween<double>(begin: 1.4, end: 1.0).animate(
                                           CurvedAnimation(
@@ -1009,27 +1121,51 @@ class _CameraOverlayState extends State<CameraOverlay>
                                             curve: DuvansiMotion.springOut,
                                           ),
                                         ),
-                                        child: Container(
-                                          width: 60,
-                                          height: 60,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            border: Border.all(
-                                              color: _afLocked
-                                                  ? const Color(0xFFFFCF5C)
-                                                  : const Color(0xFFFFD56A),
-                                              width: 2,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Container(
+                                              width: 60,
+                                              height: 60,
+                                              decoration: BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                border: Border.all(
+                                                  color: _afLocked
+                                                      ? const Color(0xFFFFCF5C)
+                                                      : const Color(0xFFFFD56A),
+                                                  width: 2,
+                                                ),
+                                              ),
+                                              child: _afLocked
+                                                  ? const Center(
+                                                      child: Icon(
+                                                        Icons.lock_rounded,
+                                                        color: Color(0xFFFFCF5C),
+                                                        size: 16,
+                                                      ),
+                                                    )
+                                                  : null,
                                             ),
-                                          ),
-                                          child: _afLocked
-                                              ? const Center(
-                                                  child: Icon(
-                                                    Icons.lock_rounded,
-                                                    color: Color(0xFFFFCF5C),
-                                                    size: 16,
-                                                  ),
-                                                )
-                                              : null,
+                                            const SizedBox(width: 6),
+                                            GestureDetector(
+                                              onTap: () {
+                                                HapticFeedback.selectionClick();
+                                                setState(() => _showEvSlider = !_showEvSlider);
+                                              },
+                                              child: Container(
+                                                padding: const EdgeInsets.all(4),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.black.withValues(alpha: 0.45),
+                                                  shape: BoxShape.circle,
+                                                ),
+                                                child: const Icon(
+                                                  Icons.wb_sunny_rounded,
+                                                  size: 14,
+                                                  color: Color(0xFFFFCF5C),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
                                     ),
@@ -1064,7 +1200,7 @@ class _CameraOverlayState extends State<CameraOverlay>
                                       ),
                                     ),
 
-                                  // Floating zoom indicator pill while pinching
+                                  // Floating zoom / EV indicator pill while pinching or sliding exposure
                                   Positioned(
                                     top: 14,
                                     left: 0,
@@ -1072,7 +1208,7 @@ class _CameraOverlayState extends State<CameraOverlay>
                                     child: Center(
                                       child: AnimatedOpacity(
                                         duration: const Duration(milliseconds: 180),
-                                        opacity: _showZoomPill ? 1.0 : 0.0,
+                                        opacity: (_showZoomPill || _showEvPill) ? 1.0 : 0.0,
                                         child: Container(
                                           padding: const EdgeInsets.symmetric(
                                             horizontal: 12,
@@ -1083,7 +1219,9 @@ class _CameraOverlayState extends State<CameraOverlay>
                                             borderRadius: BorderRadius.circular(999),
                                           ),
                                           child: Text(
-                                            '${_zoomRatio.toStringAsFixed(1)}×',
+                                            _showEvPill && !_showZoomPill
+                                                ? 'EV ${_evBias > 0 ? "+" : ""}${_evBias.toStringAsFixed(1)}'
+                                                : '${_zoomRatio.toStringAsFixed(1)}×',
                                             style: const TextStyle(
                                               fontFamily: 'Unbounded',
                                               fontSize: 11.5,
@@ -1223,13 +1361,13 @@ class _CameraOverlayState extends State<CameraOverlay>
                 ),
               ),
 
-              // === 3. Inline EV slider (toggled via `Ánh sáng` tile in 6-dot panel) ===
+              // === 3. Inline EV slider (toggled via top EV button, reticle sun icon, or `Ánh sáng` tile) ===
               AnimatedSize(
                 duration: const Duration(milliseconds: 240),
                 curve: DuvansiMotion.springOut,
                 child: _showEvSlider
                     ? Padding(
-                        padding: const EdgeInsets.fromLTRB(22, 2, 22, 0),
+                        padding: const EdgeInsets.fromLTRB(22, 4, 18, 2),
                         child: Row(
                           children: [
                             const Icon(
@@ -1258,15 +1396,30 @@ class _CameraOverlayState extends State<CameraOverlay>
                                 ),
                               ),
                             ),
-                            SizedBox(
-                              width: 42,
-                              child: Text(
-                                '${_evBias >= 0 ? "+" : ""}${_evBias.toStringAsFixed(1)}',
-                                textAlign: TextAlign.right,
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFFFFCF5C),
+                            GestureDetector(
+                              onTap: _evBias.abs() > 0.05
+                                  ? () {
+                                      HapticFeedback.selectionClick();
+                                      setState(() => _evBias = 0.0);
+                                      DuvansiNativeBridge.setEv(0.0);
+                                      _savePrefs();
+                                    }
+                                  : null,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: _evBias.abs() > 0.05
+                                      ? const Color(0xFFFFCF5C).withValues(alpha: 0.2)
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '${_evBias >= 0 ? "+" : ""}${_evBias.toStringAsFixed(1)}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFFFFCF5C),
+                                  ),
                                 ),
                               ),
                             ),

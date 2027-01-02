@@ -740,6 +740,7 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
   private var flashMode: AVCaptureDevice.FlashMode = .auto
   private var qualityHigh = true
   private var pendingZoom: CGFloat = 1.0
+  private var pendingEv: Float = 0.0
   private var activeMode: String = "photo"
   private var livePhotoEnabled = false
   private var isConfigured = false
@@ -764,6 +765,8 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
   private var pendingOrigURL: URL?
   private var pendingThumbURL: URL?
   private var pendingLiveMovURL: URL?
+  private var pendingTempLiveMovURL: URL?
+  private var pendingLivePhotoError: String?
   private var pendingFilterId: String = "original"
   private var pendingMirrorLive = false
   private var expectingLiveMovie = false
@@ -820,14 +823,76 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
     return container
   }
 
+  deinit {
+    let s = session
+    let v = videoDataOutput
+    v.setSampleBufferDelegate(nil, queue: nil)
+    sessionQueue.async {
+      if s.isRunning {
+        s.stopRunning()
+      }
+    }
+  }
+
+  private func configureAudioSessionForCapture() {
+    let audioSession = AVAudioSession.sharedInstance()
+    do {
+      try audioSession.setCategory(
+        .playAndRecord,
+        mode: .videoRecording,
+        options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers]
+      )
+      try audioSession.setActive(true)
+    } catch {
+      try? audioSession.setCategory(.playAndRecord, options: [.defaultToSpeaker, .mixWithOthers])
+      try? audioSession.setActive(true)
+    }
+  }
+
+  private func applyMaxPhotoDimensionsOnQueue(for device: AVCaptureDevice) {
+    if #available(iOS 16.0, *) {
+      let supported = device.activeFormat.supportedMaxPhotoDimensions
+      // Prefer highest 12MP-class dimensions so iPhone 14 Pro Max Live Photo works reliably without 48MP pipeline conflict
+      let twelveMp = supported
+        .filter { Int($0.width) * Int($0.height) <= 13_000_000 }
+        .max(by: { Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height) })
+      if let dims = twelveMp ?? supported.first {
+        self.photoOutput.maxPhotoDimensions = dims
+      }
+    }
+  }
+
+  private func ensureLivePhotoReadyOnQueue() {
+    guard self.activeMode == "photo" else { return }
+    if self.session.outputs.contains(self.movieOutput) {
+      self.session.beginConfiguration()
+      self.session.removeOutput(self.movieOutput)
+      if self.photoOutput.isLivePhotoCaptureSupported {
+        self.photoOutput.isLivePhotoCaptureEnabled = true
+      }
+      self.syncConnection(self.photoOutput.connection(with: .video))
+      self.syncConnection(self.videoDataOutput.connection(with: .video))
+      self.session.commitConfiguration()
+      return
+    }
+    if self.photoOutput.isLivePhotoCaptureSupported && !self.photoOutput.isLivePhotoCaptureEnabled {
+      self.session.beginConfiguration()
+      self.photoOutput.isLivePhotoCaptureEnabled = true
+      self.syncConnection(self.photoOutput.connection(with: .video))
+      self.session.commitConfiguration()
+    }
+  }
+
   func configureAndStart() {
     guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
     sessionQueue.async { [weak self] in
       guard let self = self else { return }
+      self.configureAudioSessionForCapture()
       if self.isConfigured {
         if !self.session.isRunning {
           self.session.startRunning()
         }
+        self.applyEvOnQueue(self.pendingEv)
         return
       }
       self.session.beginConfiguration()
@@ -855,15 +920,9 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
       if self.session.canAddOutput(self.photoOutput) {
         self.session.addOutput(self.photoOutput)
         self.photoOutput.maxPhotoQualityPrioritization = .quality
-        if #available(iOS 16.0, *) {
-          if let dims = device.activeFormat.supportedMaxPhotoDimensions.max(by: {
-            Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height)
-          }) {
-            self.photoOutput.maxPhotoDimensions = dims
-          }
-        }
+        self.applyMaxPhotoDimensionsOnQueue(for: device)
         // Enable native Apple Live Photo (requires movieOutput NOT to be attached in photo mode)
-        if self.photoOutput.isLivePhotoCaptureSupported {
+        if self.activeMode == "photo", self.photoOutput.isLivePhotoCaptureSupported {
           self.photoOutput.isLivePhotoCaptureEnabled = true
         }
         self.syncConnection(self.photoOutput.connection(with: .video))
@@ -888,7 +947,8 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
       self.session.commitConfiguration()
       self.isConfigured = true
       self.session.startRunning()
-      self.applyZoomOnQueue(self.pendingZoom, animated: false)
+      self.applyZoomOnQueue(self.position == .front ? 1.0 : self.pendingZoom, animated: false)
+      self.applyEvOnQueue(self.pendingEv)
     }
   }
 
@@ -960,15 +1020,20 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
   }
 
   func setEvBias(_ ev: Float) {
+    pendingEv = ev
     sessionQueue.async { [weak self] in
-      guard let device = self?.currentDevice else { return }
-      let clamped = max(device.minExposureTargetBias, min(ev, device.maxExposureTargetBias))
-      do {
-        try device.lockForConfiguration()
-        device.setExposureTargetBias(clamped, completionHandler: nil)
-        device.unlockForConfiguration()
-      } catch {}
+      self?.applyEvOnQueue(ev)
     }
+  }
+
+  private func applyEvOnQueue(_ ev: Float) {
+    guard let device = currentDevice else { return }
+    let clamped = max(device.minExposureTargetBias, min(ev, device.maxExposureTargetBias))
+    do {
+      try device.lockForConfiguration()
+      device.setExposureTargetBias(clamped, completionHandler: nil)
+      device.unlockForConfiguration()
+    } catch {}
   }
 
   func setFlash(_ mode: String) {
@@ -987,10 +1052,9 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
     livePhotoEnabled = enabled
     sessionQueue.async { [weak self] in
       guard let self = self, self.isConfigured, self.activeMode == "photo" else { return }
-      if enabled && self.photoOutput.isLivePhotoCaptureSupported && !self.photoOutput.isLivePhotoCaptureEnabled {
-        self.session.beginConfiguration()
-        self.photoOutput.isLivePhotoCaptureEnabled = true
-        self.session.commitConfiguration()
+      if enabled {
+        self.configureAudioSessionForCapture()
+        self.ensureLivePhotoReadyOnQueue()
       }
     }
   }
@@ -1000,6 +1064,7 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
     activeMode = mode
     sessionQueue.async { [weak self] in
       guard let self = self, self.isConfigured, !self.movieOutput.isRecording else { return }
+      self.configureAudioSessionForCapture()
       self.session.beginConfiguration()
       if mode == "video" {
         if self.photoOutput.isLivePhotoCaptureEnabled {
@@ -1020,6 +1085,9 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
         if self.session.canSetSessionPreset(.photo) {
           self.session.sessionPreset = .photo
         }
+        if let device = self.currentDevice {
+          self.applyMaxPhotoDimensionsOnQueue(for: device)
+        }
         if self.photoOutput.isLivePhotoCaptureSupported {
           self.photoOutput.isLivePhotoCaptureEnabled = true
         }
@@ -1028,7 +1096,8 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
       self.syncConnection(self.videoDataOutput.connection(with: .video))
       self.syncConnection(self.movieOutput.connection(with: .video))
       self.session.commitConfiguration()
-      self.applyZoomOnQueue(self.pendingZoom, animated: false)
+      self.applyZoomOnQueue(self.position == .front ? 1.0 : self.pendingZoom, animated: false)
+      self.applyEvOnQueue(self.pendingEv)
     }
   }
 
@@ -1057,6 +1126,9 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
         self.session.addInput(input)
         self.currentDevice = device
         self.currentInput = input
+        if self.activeMode == "photo" {
+          self.applyMaxPhotoDimensionsOnQueue(for: device)
+        }
       }
       if self.activeMode == "photo", self.photoOutput.isLivePhotoCaptureSupported {
         self.photoOutput.isLivePhotoCaptureEnabled = true
@@ -1066,6 +1138,7 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
       self.syncConnection(self.movieOutput.connection(with: .video))
       self.session.commitConfiguration()
       self.applyZoomOnQueue(self.position == .front ? 1.0 : self.pendingZoom, animated: false)
+      self.applyEvOnQueue(self.pendingEv)
     }
   }
 
@@ -1164,16 +1237,21 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
       onError("CAMERA_NOT_READY")
       return
     }
-    let wantLive = (liveMovURL != nil || livePhotoEnabled) && photoOutput.isLivePhotoCaptureEnabled
+    let requestLive = (liveMovURL != nil)
+    let tempMovURL = requestLive
+      ? FileManager.default.temporaryDirectory.appendingPathComponent("ricap_live_\(UUID().uuidString).mov")
+      : nil
 
     captureLock.lock()
     pendingOrigURL = origURL
     pendingThumbURL = thumbURL
     pendingLiveMovURL = liveMovURL
+    pendingTempLiveMovURL = tempMovURL
+    pendingLivePhotoError = nil
     pendingFilterId = filterId
-    expectingLiveMovie = wantLive && liveMovURL != nil
+    expectingLiveMovie = requestLive
     photoStillDone = false
-    liveMovieDone = !expectingLiveMovie
+    liveMovieDone = !requestLive
     assembledMeta = nil
     onCaptureSuccess = onSuccess
     onCaptureError = onError
@@ -1181,24 +1259,58 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
 
     sessionQueue.async { [weak self] in
       guard let self = self else { return }
+      if requestLive {
+        self.configureAudioSessionForCapture()
+        self.ensureLivePhotoReadyOnQueue()
+      }
       self.syncConnection(self.photoOutput.connection(with: .video))
-      let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
-      settings.photoQualityPrioritization = .quality
+      let settings: AVCapturePhotoSettings
+      if self.photoOutput.availablePhotoCodecTypes.contains(.jpeg) {
+        settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+      } else {
+        settings = AVCapturePhotoSettings()
+      }
+      settings.photoQualityPrioritization = self.photoOutput.maxPhotoQualityPrioritization
       if self.photoOutput.supportedFlashModes.contains(self.flashMode) {
         settings.flashMode = self.flashMode
       }
-      if wantLive,
-         self.photoOutput.isLivePhotoCaptureEnabled,
-         let movURL = liveMovURL {
-        try? FileManager.default.createDirectory(at: movURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? FileManager.default.removeItem(at: movURL)
-        settings.livePhotoMovieFileURL = movURL
-        if let codec = self.photoOutput.availableLivePhotoVideoCodecTypes.first(where: { $0 == .h264 })
-            ?? self.photoOutput.availableLivePhotoVideoCodecTypes.first {
+
+      let supported = self.photoOutput.isLivePhotoCaptureSupported
+      let enabled = self.photoOutput.isLivePhotoCaptureEnabled
+      let suspended = self.photoOutput.isLivePhotoCaptureSuspended
+
+      if requestLive,
+         enabled,
+         !suspended,
+         let tempURL = tempMovURL {
+        try? FileManager.default.removeItem(at: tempURL)
+        settings.livePhotoMovieFileURL = tempURL
+        if let codec = self.photoOutput.availableLivePhotoVideoCodecTypes.first {
           settings.livePhotoVideoCodecType = codec
         }
-      } else if self.expectingLiveMovie {
         self.captureLock.lock()
+        var meta = self.assembledMeta ?? [:]
+        meta["livePhotoSupported"] = supported
+        meta["livePhotoEnabled"] = enabled
+        self.assembledMeta = meta
+        self.captureLock.unlock()
+      } else if requestLive {
+        let reason: String
+        if !supported {
+          reason = "Thiết bị/ống kính hiện tại không hỗ trợ Live Photo"
+        } else if !enabled {
+          reason = "Live Photo chưa bật được trên phiên camera"
+        } else if suspended {
+          reason = "Live Photo đang tạm dừng"
+        } else {
+          reason = "Không tạo được tệp tạm Live Photo"
+        }
+        self.captureLock.lock()
+        var meta = self.assembledMeta ?? [:]
+        meta["livePhotoSupported"] = supported
+        meta["livePhotoEnabled"] = enabled
+        meta["livePhotoError"] = reason
+        self.assembledMeta = meta
         self.expectingLiveMovie = false
         self.liveMovieDone = true
         self.captureLock.unlock()
@@ -1210,7 +1322,10 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
   private func finishIfReady() {
     captureLock.lock()
     let ready = photoStillDone && liveMovieDone
-    let meta = assembledMeta
+    var meta = assembledMeta
+    if let err = pendingLivePhotoError, meta != nil {
+      meta?["livePhotoError"] = err
+    }
     let cb = ready ? onCaptureSuccess : nil
     if ready {
       onCaptureSuccess = nil
@@ -1219,6 +1334,27 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
     captureLock.unlock()
     if let cb = cb, let meta = meta {
       cb(meta)
+    }
+  }
+
+  func photoOutput(
+    _ output: AVCapturePhotoOutput,
+    didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
+    error: Error?
+  ) {
+    captureLock.lock()
+    let stillWaitingLive = expectingLiveMovie && !liveMovieDone && resolvedSettings.livePhotoMovieDimensions.width == 0
+    if stillWaitingLive {
+      if let err = error {
+        pendingLivePhotoError = err.localizedDescription
+      } else if pendingLivePhotoError == nil {
+        pendingLivePhotoError = "iOS không tạo video Live cho lần chụp này"
+      }
+      liveMovieDone = true
+    }
+    captureLock.unlock()
+    if stillWaitingLive {
+      finishIfReady()
     }
   }
 
@@ -1344,35 +1480,63 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
   ) {
     captureLock.lock()
     let filterId = pendingFilterId
+    let destURL = pendingLiveMovURL ?? outputFileURL
     captureLock.unlock()
 
     let exists = (error == nil) && FileManager.default.fileExists(atPath: outputFileURL.path)
     if !exists {
       captureLock.lock()
+      pendingLivePhotoError = error?.localizedDescription ?? "LIVE_FILE_MISSING"
       liveMovieDone = true
       captureLock.unlock()
+      try? FileManager.default.removeItem(at: outputFileURL)
       finishIfReady()
       return
     }
 
+    try? FileManager.default.createDirectory(at: destURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? FileManager.default.removeItem(at: destURL)
+
+    let commitOriginal = { [weak self] in
+      var finalPath = outputFileURL.path
+      if outputFileURL != destURL {
+        do {
+          try FileManager.default.moveItem(at: outputFileURL, to: destURL)
+          finalPath = destURL.path
+        } catch {
+          do {
+            try FileManager.default.copyItem(at: outputFileURL, to: destURL)
+            try? FileManager.default.removeItem(at: outputFileURL)
+            finalPath = destURL.path
+          } catch {}
+        }
+      }
+      self?.captureLock.lock()
+      var meta = self?.assembledMeta ?? [:]
+      meta["liveVideoPath"] = finalPath
+      self?.assembledMeta = meta
+      self?.liveMovieDone = true
+      self?.captureLock.unlock()
+      self?.finishIfReady()
+    }
+
     if filterId == "original" {
-      captureLock.lock()
-      var meta = assembledMeta ?? [:]
-      meta["liveVideoPath"] = outputFileURL.path
-      assembledMeta = meta
-      liveMovieDone = true
-      captureLock.unlock()
-      finishIfReady()
+      commitOriginal()
     } else {
-      let filteredURL = outputFileURL.deletingPathExtension().appendingPathExtension("filtered.mov")
-      exportFilteredVideo(inputURL: outputFileURL, outputURL: filteredURL, filterId: filterId) { [weak self] finalURL in
-        self?.captureLock.lock()
-        var meta = self?.assembledMeta ?? [:]
-        meta["liveVideoPath"] = finalURL.path
-        self?.assembledMeta = meta
-        self?.liveMovieDone = true
-        self?.captureLock.unlock()
-        self?.finishIfReady()
+      exportFilteredVideo(inputURL: outputFileURL, outputURL: destURL, filterId: filterId) { [weak self] finalURL in
+        let size = ((try? FileManager.default.attributesOfItem(atPath: finalURL.path)[.size]) as? NSNumber)?.intValue ?? 0
+        if size > 0 && finalURL == destURL {
+          try? FileManager.default.removeItem(at: outputFileURL)
+          self?.captureLock.lock()
+          var meta = self?.assembledMeta ?? [:]
+          meta["liveVideoPath"] = destURL.path
+          self?.assembledMeta = meta
+          self?.liveMovieDone = true
+          self?.captureLock.unlock()
+          self?.finishIfReady()
+        } else {
+          commitOriginal()
+        }
       }
     }
   }
@@ -1503,6 +1667,7 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
     inputURL: URL,
     outputURL: URL,
     filterId: String,
+    replaceInput: Bool = true,
     completion: @escaping (URL) -> Void
   ) {
     try? FileManager.default.removeItem(at: outputURL)
@@ -1520,9 +1685,13 @@ final class DuvansiCameraView: NSObject, FlutterPlatformView,
     exporter.videoComposition = composition
     exporter.exportAsynchronously {
       if exporter.status == .completed && FileManager.default.fileExists(atPath: outputURL.path) {
-        try? FileManager.default.removeItem(at: inputURL)
-        try? FileManager.default.moveItem(at: outputURL, to: inputURL)
-        completion(inputURL)
+        if replaceInput {
+          try? FileManager.default.removeItem(at: inputURL)
+          try? FileManager.default.moveItem(at: outputURL, to: inputURL)
+          completion(inputURL)
+        } else {
+          completion(outputURL)
+        }
       } else {
         try? FileManager.default.removeItem(at: outputURL)
         completion(inputURL)

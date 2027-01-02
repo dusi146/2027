@@ -19,6 +19,7 @@ class JournalRepository extends ChangeNotifier {
   bool _initialized = false;
   bool _syncing = false;
   String? _lastSyncError;
+  String? _lastCaptureWarning;
 
   UserProfile get profile => _profile;
   AppSettings get settings => _settings;
@@ -31,6 +32,7 @@ class JournalRepository extends ChangeNotifier {
   bool get initialized => _initialized;
   bool get syncing => _syncing;
   String? get lastSyncError => _lastSyncError;
+  String? get lastCaptureWarning => _lastCaptureWarning;
 
   String get todayKey => formatDayKey(DateTime.now());
 
@@ -310,6 +312,14 @@ class JournalRepository extends ChangeNotifier {
     final pair = palette[math.Random().nextInt(palette.length)];
     final livePath = native?['liveVideoPath'] as String?;
     final hasLive = livePath != null && livePath.isNotEmpty;
+    if (livePhoto && !hasLive && !kIsWeb) {
+      final err = (native?['livePhotoError'] as String?)?.trim();
+      _lastCaptureWarning = (err != null && err.isNotEmpty)
+          ? 'Ảnh đã lưu nhưng Live chưa ghi được ($err)'
+          : 'Ảnh đã lưu nhưng thiết bị chưa ghi được video Live';
+    } else {
+      _lastCaptureWarning = null;
+    }
 
     final photo = PhotoItem(
       photoId: photoId,
